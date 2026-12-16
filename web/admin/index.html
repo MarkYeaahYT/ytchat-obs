@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Panel — YouTube Saweria Overlay</title>
+  <style>
+    :root {
+      --ink: #18181b;
+      --bg: #fef9ef;
+      --card: #ffffff;
+      --yellow: #faae2b;
+      --mint: #2ecc71;
+      --cyan: #7dd3fc;
+      --coral: #ff6b6b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Space Grotesk", "Plus Jakarta Sans", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      padding: 28px 18px;
+      line-height: 1.45;
+    }
+    .wrap {
+      max-width: 860px;
+      margin: 0 auto;
+      display: grid;
+      gap: 20px;
+    }
+    .banner {
+      background: var(--yellow);
+      border: 4px solid var(--ink);
+      border-radius: 14px;
+      box-shadow: 6px 6px 0 var(--ink);
+      padding: 18px 22px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .banner h1 { font-size: 22px; font-weight: 900; }
+    .banner p { font-size: 14px; font-weight: 600; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 18px;
+    }
+    .card {
+      background: var(--card);
+      border: 4px solid var(--ink);
+      border-radius: 14px;
+      box-shadow: 6px 6px 0 var(--ink);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card h2 {
+      font-size: 17px;
+      font-weight: 900;
+      border-bottom: 3px solid var(--ink);
+      padding-bottom: 8px;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+    }
+    .pill {
+      display: inline-block;
+      padding: 3px 10px;
+      border: 2px solid var(--ink);
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 800;
+      text-transform: uppercase;
+      background: #e4e4e7;
+    }
+    .pill.ok { background: var(--mint); }
+    .pill.warn { background: var(--yellow); }
+    .pill.err { background: var(--coral); color: #fff; }
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    button, .btn {
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 10px 14px;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--ink);
+      background: var(--yellow);
+      border: 3px solid var(--ink);
+      border-radius: 10px;
+      box-shadow: 3px 3px 0 var(--ink);
+      text-decoration: none;
+      transition: transform 0.08s ease;
+    }
+    button:active, .btn:active {
+      transform: translate(2px, 2px);
+      box-shadow: 1px 1px 0 var(--ink);
+    }
+    button.secondary, .btn.secondary { background: #fff; }
+    button.mint { background: var(--mint); }
+    button.cyan { background: var(--cyan); }
+    button.coral { background: var(--coral); color: #fff; }
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 800;
+      text-transform: uppercase;
+      margin-bottom: 4px;
+    }
+    input, select, textarea {
+      width: 100%;
+      padding: 9px 11px;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      border: 3px solid var(--ink);
+      border-radius: 9px;
+      background: #fff;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px;
+      background: #f4f4f5;
+      padding: 8px 10px;
+      border: 2px solid var(--ink);
+      border-radius: 8px;
+      word-break: break-all;
+    }
+    .muted { font-size: 13px; color: #52525b; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <section class="banner">
+      <div>
+        <h1>YouTube Live Chat Overlay (Saweria Style)</h1>
+        <p>Panel Kontrol Lokal &amp; Koneksi Google OAuth 2.0</p>
+      </div>
+      <a class="btn secondary" href="/" target="_blank">Buka Overlay OBS ↗</a>
+    </section>
+
+    <div class="grid">
+      <section class="card">
+        <h2>1. Akun Google (OAuth 2.0)</h2>
+        <div class="row">
+          <span>Konfigurasi .env</span>
+          <span id="cfg-pill" class="pill">Checking...</span>
+        </div>
+        <div class="row">
+          <span>Status Login</span>
+          <span id="auth-pill" class="pill">Checking...</span>
+        </div>
+        <div class="row">
+          <span>Refresh Token</span>
+          <span id="refresh-pill" class="pill">-</span>
+        </div>
+        <div class="btn-row">
+          <a class="btn mint" href="/auth/login">Login with Google</a>
+          <button id="logout-btn" class="secondary" type="button">Logout</button>
+        </div>
+        <p id="auth-note" class="muted"></p>
+      </section>
+
+      <section class="card">
+        <h2>2. Status Live Stream &amp; Poller</h2>
+        <div class="row">
+          <span>Status Poller</span>
+          <span id="stream-pill" class="pill">idle</span>
+        </div>
+        <div class="row">
+          <span>OBS Overlay Terhubung</span>
+          <strong id="ws-count">0</strong>
+        </div>
+        <div class="row">
+          <span>Interval Polling</span>
+          <strong id="poll-interval">-</strong>
+        </div>
+        <div class="row">
+          <span>Pesan Diteruskan</span>
+          <strong id="msg-count">0</strong>
+        </div>
+        <div>
+          <label>Judul Siaran / Chat ID</label>
+          <div id="stream-info" class="mono">Menunggu koneksi...</div>
+        </div>
+        <p id="poller-error" class="muted" style="color:#dc2626;"></p>
+      </section>
+    </div>
+
+    <div class="grid">
+      <section class="card">
+        <h2>3. Manual Video ID (Fallback)</h2>
+        <p class="muted">Kosongkan untuk deteksi otomatis siaran live milik akun Anda, atau masukkan Video ID / URL YouTube publik.</p>
+        <div>
+          <label for="video-id-input">Video ID atau URL YouTube</label>
+          <input id="video-id-input" type="text" placeholder="Contoh: dQw4w9WgXcQ atau https://youtube.com/watch?v=..." />
+        </div>
+        <div class="btn-row">
+          <button id="set-video-btn" class="cyan" type="button">Set Video ID</button>
+          <button id="reset-video-btn" class="secondary" type="button">Reset ke Auto</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>4. Kontrol Overlay &amp; Test Alert</h2>
+        <div class="grid" style="grid-template-columns: 1fr 1fr; gap: 10px;">
+          <div>
+            <label for="test-type">Tipe Alert</label>
+            <select id="test-type">
+              <option value="superchat">Super Chat</option>
+              <option value="chat">Chat Biasa</option>
+              <option value="membership">Membership</option>
+            </select>
+          </div>
+          <div>
+            <label for="test-amount">Nominal (Super Chat)</label>
+            <input id="test-amount" type="text" value="Rp50.000" />
+          </div>
+        </div>
+        <div>
+          <label for="test-author">Nama Pengirim</label>
+          <input id="test-author" type="text" value="Budi_Santoso" />
+        </div>
+        <div>
+          <label for="test-msg">Pesan</label>
+          <input id="test-msg" type="text" value="Semangat terus bang live streamingnya!" />
+        </div>
+        <div class="btn-row">
+          <button id="send-test-btn" type="button">Kirim Test Alert</button>
+          <button id="skip-btn" class="secondary" type="button">Skip Alert</button>
+          <button id="clear-btn" class="coral" type="button">Clear Queue</button>
+          <button id="tts-btn" class="mint" type="button">TTS: ON</button>
+        </div>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>5. Panduan OBS Browser Source</h2>
+      <p class="muted">Tambahkan <strong>Browser Source</strong> di OBS Studio dengan URL di bawah ini (Rekomendasi ukuran: <code>600 x 320</code>, background otomatis transparan):</p>
+      <div id="obs-url" class="mono">http://localhost:8080/</div>
+    </section>
+  </div>
+
+  <script>
+    let ttsEnabled = true;
+
+    const obsUrlEl = document.getElementById("obs-url");
+    obsUrlEl.textContent = `${window.location.origin}/`;
+
+    async function refreshStatus() {
+      try {
+        const res = await fetch("/api/status");
+        const data = await res.json();
+
+        const cfgPill = document.getElementById("cfg-pill");
+        cfgPill.textContent = data.auth.configured ? "Siap" : "Belum Diisi";
+        cfgPill.className = "pill " + (data.auth.configured ? "ok" : "err");
+
+        const authPill = document.getElementById("auth-pill");
+        authPill.textContent = data.auth.authenticated ? "Terhubung" : "Belum Login";
+        authPill.className = "pill " + (data.auth.authenticated ? "ok" : "warn");
+
+        const refPill = document.getElementById("refresh-pill");
+        refPill.textContent = data.auth.hasRefreshToken ? "Tersimpan" : "Tidak Ada";
+        refPill.className = "pill " + (data.auth.hasRefreshToken ? "ok" : "");
+
+        const streamPill = document.getElementById("stream-pill");
+        streamPill.textContent = data.poller.streamStatus || "idle";
+        streamPill.className = "pill " + (
+          data.poller.streamStatus === "live" ? "ok" :
+          data.poller.streamStatus === "error" ? "err" : "warn"
+        );
+
+        document.getElementById("ws-count").textContent = data.wsClients;
+        document.getElementById("poll-interval").textContent = `${data.poller.pollingIntervalMs} ms`;
+        document.getElementById("msg-count").textContent = data.poller.messagesForwarded;
+
+        const infoParts = [];
+        if (data.poller.streamTitle) infoParts.push(data.poller.streamTitle);
+        if (data.poller.liveChatId) infoParts.push(`chatId: ${data.poller.liveChatId}`);
+        if (data.poller.mode === "manual") infoParts.push(`mode: manual (${data.poller.manualVideoId})`);
+        document.getElementById("stream-info").textContent = infoParts.join(" | ") || "Belum ada siaran aktif terdeteksi";
+
+        document.getElementById("poller-error").textContent = data.poller.lastError || "";
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    document.getElementById("logout-btn").addEventListener("click", async () => {
+      await fetch("/auth/logout", { method: "POST" });
+      refreshStatus();
+    });
+
+    document.getElementById("set-video-btn").addEventListener("click", async () => {
+      const videoId = document.getElementById("video-id-input").value.trim();
+      await fetch("/api/video-id", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ videoId })
+      });
+      refreshStatus();
+    });
+
+    document.getElementById("reset-video-btn").addEventListener("click", async () => {
+      document.getElementById("video-id-input").value = "";
+      await fetch("/api/video-id", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ videoId: "" })
+      });
+      refreshStatus();
+    });
+
+    document.getElementById("send-test-btn").addEventListener("click", async () => {
+      const payload = {
+        type: document.getElementById("test-type").value,
+        author: document.getElementById("test-author").value.trim(),
+        amount: document.getElementById("test-amount").value.trim(),
+        message: document.getElementById("test-msg").value.trim()
+      };
+      await fetch("/api/test-alert", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+    });
+
+    document.getElementById("skip-btn").addEventListener("click", async () => {
+      await fetch("/api/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "skip" })
+      });
+    });
+
+    document.getElementById("clear-btn").addEventListener("click", async () => {
+      await fetch("/api/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "clear" })
+      });
+    });
+
+    document.getElementById("tts-btn").addEventListener("click", async () => {
+      ttsEnabled = !ttsEnabled;
+      const btn = document.getElementById("tts-btn");
+      btn.textContent = `TTS: ${ttsEnabled ? "ON" : "OFF"}`;
+      btn.className = ttsEnabled ? "mint" : "secondary";
+      await fetch("/api/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "tts_toggle", enabled: ttsEnabled })
+      });
+    });
+
+    refreshStatus();
+    setInterval(refreshStatus, 3000);
+  </script>
+</body>
+</html>

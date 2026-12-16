@@ -1,0 +1,233 @@
+:root {
+  --ink: #18181b;
+  --paper: #fffef9;
+  --saweria-yellow: #faae2b;
+  --saweria-cream: #fff3d1;
+  --saweria-mint: #2ecc71;
+  --saweria-cyan: #7dd3fc;
+  --saweria-coral: #ff6b6b;
+  --shadow: 8px 8px 0 var(--ink);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  font-family: "Space Grotesk", "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  color: var(--ink);
+}
+
+.stage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 24px;
+}
+
+.stage.pos-top {
+  align-items: flex-start;
+}
+
+.stage.pos-center {
+  align-items: center;
+}
+
+.alert-container {
+  width: 100%;
+  max-width: 540px;
+}
+
+.alert-card {
+  background: var(--paper);
+  border: 4px solid var(--ink);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  transform-origin: center bottom;
+  animation: saweriaIn 0.38s cubic-bezier(0.22, 1.28, 0.36, 1) forwards;
+}
+
+.alert-card.leaving {
+  animation: saweriaOut 0.28s ease-in forwards;
+}
+
+.alert-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: var(--saweria-cyan);
+  border-bottom: 4px solid var(--ink);
+}
+
+.alert-card.type-superchat .alert-header,
+.alert-card.type-supersticker .alert-header {
+  background: var(--tier-color, var(--saweria-yellow));
+}
+
+.alert-card.type-membership .alert-header {
+  background: var(--saweria-mint);
+}
+
+.author-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 3px solid var(--ink);
+  background: var(--saweria-cream);
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.avatar-fallback {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 3px solid var(--ink);
+  background: var(--paper);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
+.author-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.author-name {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+}
+
+.badge.owner {
+  background: #fde047;
+}
+
+.badge.mod {
+  background: #93c5fd;
+}
+
+.badge.member {
+  background: #86efac;
+}
+
+.amount-pill {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  background: var(--paper);
+  border: 3px solid var(--ink);
+  border-radius: 10px;
+  box-shadow: 3px 3px 0 var(--ink);
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+}
+
+.alert-body {
+  padding: 16px 18px;
+  background: var(--paper);
+}
+
+.alert-message {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.38;
+  word-break: break-word;
+  color: var(--ink);
+}
+
+.alert-progress {
+  height: 6px;
+  background: var(--saweria-cream);
+  border-top: 3px solid var(--ink);
+  overflow: hidden;
+}
+
+.alert-progress-bar {
+  height: 100%;
+  width: 100%;
+  background: var(--ink);
+  transform-origin: left center;
+  animation: progressShrink var(--duration, 6000ms) linear forwards;
+}
+
+@keyframes saweriaIn {
+  0% {
+    opacity: 0;
+    transform: translateY(28px) scale(0.92) rotate(-1deg);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.01) rotate(0.4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes saweriaOut {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-18px) scale(0.95);
+  }
+}
+
+@keyframes progressShrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
