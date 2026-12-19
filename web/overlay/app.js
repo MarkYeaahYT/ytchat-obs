@@ -2,19 +2,117 @@
   const params = new URLSearchParams(window.location.search);
   const displayDurationMs = Math.max(2000, Number(params.get("duration")) || 6000);
   const position = params.get("position") || "bottom";
+  const maxChatMessages = Math.min(100, Math.max(5, Number(params.get("maxMessages")) || 25));
+  const rawFade = params.get("fade");
+  const chatFadeMs = rawFade === null ? 15000 : Math.max(0, Number(rawFade) || 0);
 
-  let ttsEnabled = params.get("tts") !== "0";
+  const rawUrlMode = (params.get("mode") || "").toLowerCase();
+  const pinnedMode = isValidMode(rawUrlMode) ? rawUrlMode : null;
+  const rawVolume = params.get("volume");
+  const pinnedVolume = rawVolume !== null && rawVolume.trim() !== "" && !Number.isNaN(Number(rawVolume));
+  let ttsVolume = pinnedVolume ? normalizeVolume(Number(rawVolume)) : 1.0;
+
+  const modeTts = { a: true, b: false, c: false };
+  const rawUrlTts = params.get("tts");
+  if (rawUrlTts === "0") {
+    modeTts.a = false;
+    modeTts.b = false;
+    modeTts.c = false;
+  } else if (rawUrlTts === "1") {
+    modeTts.a = true;
+    modeTts.b = true;
+    modeTts.c = true;
+  }
+
+  const AUTHOR_COLORS = [
+    "#ff7b72",
+    "#ffa657",
+    "#f2cc60",
+    "#7ee787",
+    "#79c0ff",
+    "#d2a8ff",
+    "#ff9bce",
+    "#56d4dd",
+  ];
+
   const stage = document.getElementById("stage");
-  const container = document.getElementById("alert-container");
+  const alertContainer = document.getElementById("alert-container");
+  const chatboxContainer = document.getElementById("chatbox-container");
+  const modeCContainer = document.getElementById("mode-c-container");
 
   if (position === "top") stage.classList.add("pos-top");
   if (position === "center") stage.classList.add("pos-center");
 
+  let currentMode = pinnedMode || "a";
   const queue = [];
   let isShowing = false;
   let activeTimer = null;
   let activeCard = null;
   let reconnectDelay = 1000;
+
+  function isValidMode(mode) {
+    return mode === "a" || mode === "b" || mode === "c";
+  }
+
+  function normalizeVolume(value) {
+    if (typeof value !== "number" || Number.isNaN(value)) return 1.0;
+    const scaled = value > 1 && value <= 100 ? value / 100 : value;
+    return Math.min(1, Math.max(0, scaled));
+  }
+
+  function isTtsEnabled() {
+    return Boolean(modeTts[currentMode]);
+  }
+
+  function applyMode(nextMode) {
+    if (!isValidMode(nextMode)) return;
+
+    const changed = nextMode !== currentMode;
+    currentMode = nextMode;
+    stage.dataset.mode = currentMode;
+
+    alertContainer.hidden = currentMode !== "a";
+    chatboxContainer.hidden = currentMode !== "b";
+    modeCContainer.hidden = currentMode !== "c";
+
+    if (changed && currentMode !== "a") {
+      resetModeAState();
+    }
+    if (changed && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    if (currentMode === "c" && modeCContainer.childElementCount === 0) {
+      renderModeC(null);
+    }
+  }
+
+  function resetModeAState() {
+    if (activeTimer) {
+      clearTimeout(activeTimer);
+      activeTimer = null;
+    }
+    queue.length = 0;
+    isShowing = false;
+    activeCard = null;
+    alertContainer.innerHTML = "";
+  }
+
+  async function syncModeFromServer() {
+    if (pinnedMode && pinnedVolume) return;
+    try {
+      const res = await fetch("/api/status");
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!pinnedMode && data && isValidMode(data.mode)) {
+        applyMode(data.mode);
+      }
+      if (!pinnedVolume && data && typeof data.ttsVolume === "number") {
+        ttsVolume = normalizeVolume(data.ttsVolume);
+      }
+    } catch (err) {
+      console.debug("Failed to sync initial state:", err);
+    }
+  }
 
   function connectWS() {
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -22,6 +120,7 @@
 
     ws.onopen = () => {
       reconnectDelay = 1000;
+      syncModeFromServer();
     };
 
     ws.onmessage = (event) => {
@@ -47,34 +146,64 @@
     if (!ev || !ev.type) return;
 
     if (ev.type === "control") {
-      if (ev.action === "skip") {
-        dismissCurrent();
-      } else if (ev.action === "clear") {
-        queue.length = 0;
-        dismissCurrent();
-      } else if (ev.action === "tts_toggle") {
-        if (typeof ev.enabled === "boolean") {
-          ttsEnabled = ev.enabled;
-        } else {
-          ttsEnabled = !ttsEnabled;
-        }
-        if (!ttsEnabled && "speechSynthesis" in window) {
-          window.speechSynthesis.cancel();
-        }
-      }
+      handleControlEvent(ev);
       return;
     }
 
-    if (["chat", "superchat", "supersticker", "membership"].includes(ev.type)) {
+    if (!["chat", "superchat", "supersticker", "membership"].includes(ev.type)) {
+      return;
+    }
+
+    if (currentMode === "a") {
       queue.push(ev);
       if (!isShowing) {
         processQueue();
       }
+    } else if (currentMode === "b") {
+      appendChatboxMessage(ev);
+      speakAlert(ev);
+    } else if (currentMode === "c") {
+      renderModeC(ev);
     }
   }
 
+  function handleControlEvent(ev) {
+    if (ev.action === "skip") {
+      if (currentMode === "a") {
+        dismissCurrent();
+      }
+      return;
+    }
+    if (ev.action === "clear") {
+      resetModeAState();
+      chatboxContainer.innerHTML = "";
+      if (currentMode === "c") {
+        renderModeC(null);
+      }
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      return;
+    }
+    if (ev.action === "tts_toggle") {
+      modeTts[currentMode] = typeof ev.enabled === "boolean" ? ev.enabled : !modeTts[currentMode];
+      if (!isTtsEnabled() && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      return;
+    }
+    if (ev.action === "tts_volume" && typeof ev.volume === "number") {
+      ttsVolume = normalizeVolume(ev.volume);
+      return;
+    }
+    if (ev.action === "set_mode" && !pinnedMode) {
+      applyMode((ev.mode || "").toLowerCase());
+    }
+  }
+
+  /* === Mode A: Saweria Alert === */
   function processQueue() {
-    if (queue.length === 0) {
+    if (currentMode !== "a" || queue.length === 0) {
       isShowing = false;
       return;
     }
@@ -84,7 +213,7 @@
   }
 
   function renderAlert(item) {
-    container.innerHTML = "";
+    alertContainer.innerHTML = "";
 
     const card = document.createElement("article");
     card.className = `alert-card type-${item.type}`;
@@ -97,19 +226,7 @@
 
     const authorWrap = document.createElement("div");
     authorWrap.className = "author-wrap";
-
-    if (item.authorAvatar) {
-      const img = document.createElement("img");
-      img.className = "avatar";
-      img.src = item.authorAvatar;
-      img.alt = item.author || "User";
-      img.onerror = () => {
-        img.replaceWith(createAvatarFallback(item.author));
-      };
-      authorWrap.appendChild(img);
-    } else {
-      authorWrap.appendChild(createAvatarFallback(item.author));
-    }
+    authorWrap.appendChild(createAvatarElement(item, "avatar", "avatar-fallback"));
 
     const meta = document.createElement("div");
     meta.className = "author-meta";
@@ -119,13 +236,7 @@
     nameEl.textContent = item.author || "Penonton";
     meta.appendChild(nameEl);
 
-    const badgesEl = document.createElement("div");
-    badgesEl.className = "badges";
-    if (item.isOwner) badgesEl.appendChild(createBadge("OWNER", "owner"));
-    if (item.isModerator) badgesEl.appendChild(createBadge("MOD", "mod"));
-    if (item.isMember) badgesEl.appendChild(createBadge("MEMBER", "member"));
-    if (item.type === "superchat") badgesEl.appendChild(createBadge("SUPER CHAT", ""));
-    if (item.type === "supersticker") badgesEl.appendChild(createBadge("STICKER", ""));
+    const badgesEl = buildBadges(item, "badges", "badge");
     if (badgesEl.childElementCount > 0) {
       meta.appendChild(badgesEl);
     }
@@ -160,7 +271,7 @@
     progress.appendChild(bar);
     card.appendChild(progress);
 
-    container.appendChild(card);
+    alertContainer.appendChild(card);
     activeCard = card;
 
     speakAlert(item);
@@ -194,8 +305,108 @@
     }, 280);
   }
 
+  /* === Mode B: Streamlabs Chat Box (Clean, Transparent, Auto-Fade) === */
+  function appendChatboxMessage(item) {
+    const row = document.createElement("article");
+    row.className = `chat-row type-${item.type}`;
+
+    const authorName = item.author || "Penonton";
+    row.style.setProperty("--author-color", getAuthorColor(authorName));
+    if (item.tierColor) {
+      row.style.setProperty("--tier-color", item.tierColor);
+    }
+
+    const content = document.createElement("div");
+    content.className = "chat-content";
+
+    const meta = document.createElement("span");
+    meta.className = "chat-meta";
+
+    const badges = buildBadges(item, "chat-badges", "chat-badge");
+    if (badges.childElementCount > 0) {
+      meta.appendChild(badges);
+    }
+
+    const authorEl = document.createElement("span");
+    authorEl.className = "chat-author";
+    authorEl.textContent = authorName;
+    meta.appendChild(authorEl);
+
+    if (item.amount) {
+      const amountEl = document.createElement("span");
+      amountEl.className = "chat-amount";
+      amountEl.textContent = item.amount;
+      meta.appendChild(amountEl);
+    }
+
+    content.appendChild(meta);
+
+    const messageText = resolveChatMessageText(item);
+    if (messageText) {
+      const textEl = document.createElement("span");
+      textEl.className = "chat-text";
+      textEl.textContent = messageText;
+      content.appendChild(textEl);
+    }
+
+    row.appendChild(content);
+    chatboxContainer.appendChild(row);
+
+    while (chatboxContainer.children.length > maxChatMessages) {
+      chatboxContainer.removeChild(chatboxContainer.firstElementChild);
+    }
+
+    chatboxContainer.scrollTop = chatboxContainer.scrollHeight;
+
+    if (chatFadeMs > 0) {
+      setTimeout(() => {
+        if (!row.parentNode) return;
+        row.classList.add("leaving");
+        setTimeout(() => {
+          if (row.parentNode) row.parentNode.removeChild(row);
+        }, 500);
+      }, chatFadeMs);
+    }
+  }
+
+  function resolveChatMessageText(item) {
+    if (item.message) return item.message;
+    if (item.type === "membership") return "Baru saja bergabung sebagai Member!";
+    if (item.type === "supersticker") return "Mengirim Super Sticker!";
+    return "";
+  }
+
+  /* === Mode C: Kerangka Placeholder === */
+  function renderModeC(item) {
+    modeCContainer.innerHTML = "";
+
+    const box = document.createElement("div");
+    box.className = "mode-c-placeholder";
+
+    const tag = document.createElement("span");
+    tag.className = "mode-c-tag";
+    tag.textContent = "Mode C — Placeholder";
+    box.appendChild(tag);
+
+    const info = document.createElement("p");
+    info.textContent = "Kerangka Mode C aktif dan siap dikustomisasi.";
+    box.appendChild(info);
+
+    if (item) {
+      const preview = document.createElement("div");
+      preview.className = "mode-c-preview";
+      const author = item.author || "Penonton";
+      const msg = resolveChatMessageText(item) || item.amount || "";
+      preview.textContent = `[${item.type}] ${author}${msg ? ": " + msg : ""}`;
+      box.appendChild(preview);
+    }
+
+    modeCContainer.appendChild(box);
+  }
+
+  /* === Shared Helpers === */
   function speakAlert(item) {
-    if (!ttsEnabled || !("speechSynthesis" in window)) return;
+    if (!isTtsEnabled() || ttsVolume <= 0 || !("speechSynthesis" in window)) return;
 
     const parts = [];
     if (item.type === "superchat" && item.amount) {
@@ -212,6 +423,7 @@
     const utter = new SpeechSynthesisUtterance(parts.join(" "));
     utter.lang = "id-ID";
     utter.rate = 1.02;
+    utter.volume = ttsVolume;
 
     const voices = window.speechSynthesis.getVoices();
     const idVoice = voices.find((v) => v.lang.toLowerCase().startsWith("id"));
@@ -223,19 +435,54 @@
     window.speechSynthesis.speak(utter);
   }
 
-  function createAvatarFallback(name) {
+  function createAvatarElement(item, imgClass, fallbackClass) {
+    if (item.authorAvatar) {
+      const img = document.createElement("img");
+      img.className = imgClass;
+      img.src = item.authorAvatar;
+      img.alt = item.author || "User";
+      img.onerror = () => {
+        img.replaceWith(createAvatarFallback(item.author, fallbackClass));
+      };
+      return img;
+    }
+    return createAvatarFallback(item.author, fallbackClass);
+  }
+
+  function createAvatarFallback(name, className) {
     const el = document.createElement("div");
-    el.className = "avatar-fallback";
+    el.className = className;
     el.textContent = (name || "?").trim().charAt(0).toUpperCase();
     return el;
   }
 
-  function createBadge(text, extraClass) {
+  function buildBadges(item, wrapperClass, badgeClass) {
+    const wrap = document.createElement("div");
+    wrap.className = wrapperClass;
+    if (item.isOwner) wrap.appendChild(createBadge("OWNER", `${badgeClass} owner`));
+    if (item.isModerator) wrap.appendChild(createBadge("MOD", `${badgeClass} mod`));
+    if (item.isMember) wrap.appendChild(createBadge("MEMBER", `${badgeClass} member`));
+    if (item.type === "superchat") wrap.appendChild(createBadge("SUPER CHAT", `${badgeClass} superchat`));
+    if (item.type === "supersticker") wrap.appendChild(createBadge("STICKER", `${badgeClass} supersticker`));
+    return wrap;
+  }
+
+  function createBadge(text, className) {
     const span = document.createElement("span");
-    span.className = extraClass ? `badge ${extraClass}` : "badge";
+    span.className = className;
     span.textContent = text;
     return span;
   }
 
+  function getAuthorColor(name) {
+    let hash = 0;
+    for (let i = 0; i < name.length; i++) {
+      hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+    }
+    return AUTHOR_COLORS[hash % AUTHOR_COLORS.length];
+  }
+
+  applyMode(currentMode);
+  syncModeFromServer();
   connectWS();
 })();

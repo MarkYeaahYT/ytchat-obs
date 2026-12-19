@@ -31,9 +31,11 @@ type Event struct {
 	Amount       string `json:"amount,omitempty"`
 	Currency     string `json:"currency,omitempty"`
 	TierColor    string `json:"tierColor,omitempty"`
-	Action       string `json:"action,omitempty"`
-	Enabled      *bool  `json:"enabled,omitempty"`
-	Timestamp    string `json:"timestamp,omitempty"`
+	Action       string   `json:"action,omitempty"`
+	Mode         string   `json:"mode,omitempty"`
+	Enabled      *bool    `json:"enabled,omitempty"`
+	Volume       *float64 `json:"volume,omitempty"`
+	Timestamp    string   `json:"timestamp,omitempty"`
 }
 
 type client struct {

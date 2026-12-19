@@ -141,6 +141,58 @@
       word-break: break-all;
     }
     .muted { font-size: 13px; color: #52525b; }
+    .mode-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+    }
+    .mode-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      text-align: left;
+      gap: 3px;
+      padding: 12px 14px;
+      background: #fff;
+    }
+    .mode-btn.active {
+      background: var(--yellow);
+    }
+    .mode-btn strong {
+      font-size: 15px;
+      font-weight: 900;
+    }
+    .mode-btn span {
+      font-size: 12px;
+      font-weight: 600;
+      color: #3f3f46;
+    }
+    .url-list {
+      display: grid;
+      gap: 8px;
+    }
+    .volume-box {
+      display: grid;
+      gap: 6px;
+      padding: 10px 12px;
+      border: 3px solid var(--ink);
+      border-radius: 10px;
+      background: #fafafa;
+    }
+    .volume-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      font-weight: 800;
+    }
+    input[type="range"] {
+      padding: 0;
+      border: none;
+      background: transparent;
+      accent-color: var(--ink);
+      cursor: pointer;
+    }
   </style>
 </head>
 <body>
@@ -216,7 +268,24 @@
       </section>
 
       <section class="card">
-        <h2>4. Kontrol Overlay &amp; Test Alert</h2>
+        <h2>4. Mode Tampilan &amp; Kontrol Overlay</h2>
+        <div>
+          <label>Pilih Mode Overlay (A / B / C)</label>
+          <div class="mode-grid" role="radiogroup" aria-label="Mode Overlay">
+            <button id="mode-btn-a" class="mode-btn active" type="button" data-mode="a">
+              <strong>Mode A</strong>
+              <span>Saweria Alert (TTS Default ON)</span>
+            </button>
+            <button id="mode-btn-b" class="mode-btn" type="button" data-mode="b">
+              <strong>Mode B</strong>
+              <span>Streamlabs Chat Box (Clean, Auto-Fade, TTS OFF)</span>
+            </button>
+            <button id="mode-btn-c" class="mode-btn" type="button" data-mode="c">
+              <strong>Mode C</strong>
+              <span>Kerangka Placeholder</span>
+            </button>
+          </div>
+        </div>
         <div class="grid" style="grid-template-columns: 1fr 1fr; gap: 10px;">
           <div>
             <label for="test-type">Tipe Alert</label>
@@ -224,6 +293,7 @@
               <option value="superchat">Super Chat</option>
               <option value="chat">Chat Biasa</option>
               <option value="membership">Membership</option>
+              <option value="supersticker">Super Sticker</option>
             </select>
           </div>
           <div>
@@ -241,30 +311,114 @@
         </div>
         <div class="btn-row">
           <button id="send-test-btn" type="button">Kirim Test Alert</button>
+          <button id="sim-chat-btn" class="cyan" type="button">Simulasi 5 Chat</button>
           <button id="skip-btn" class="secondary" type="button">Skip Alert</button>
           <button id="clear-btn" class="coral" type="button">Clear Queue</button>
           <button id="tts-btn" class="mint" type="button">TTS: ON</button>
+        </div>
+        <div class="volume-box">
+          <div class="volume-header">
+            <label for="tts-volume" style="margin-bottom:0;">Volume Suara TTS</label>
+            <span id="tts-volume-label">100%</span>
+          </div>
+          <input id="tts-volume" type="range" min="0" max="100" step="5" value="100" />
         </div>
       </section>
     </div>
 
     <section class="card">
-      <h2>5. Panduan OBS Browser Source</h2>
-      <p class="muted">Tambahkan <strong>Browser Source</strong> di OBS Studio dengan URL di bawah ini (Rekomendasi ukuran: <code>600 x 320</code>, background otomatis transparan):</p>
-      <div id="obs-url" class="mono">http://localhost:8080/</div>
+      <h2>5. Panduan OBS Browser Source &amp; Akses LAN</h2>
+      <div class="row">
+        <span>Mode Jaringan</span>
+        <span id="lan-pill" class="pill">Localhost Only</span>
+      </div>
+      <p id="lan-note" class="muted">Hanya bisa diakses dari komputer ini. Untuk akses dari komputer lain dalam 1 jaringan LAN, set <code>EXPOSE_LAN=true</code> di <code>.env</code> atau jalankan dengan flag <code>-lan</code>.</p>
+      <div id="lan-urls-wrap" class="url-list" hidden>
+        <div>
+          <label>URL LAN untuk Komputer Lain (Overlay &amp; Admin)</label>
+          <div id="lan-urls" class="mono"></div>
+        </div>
+      </div>
+      <p class="muted">Tambahkan <strong>Browser Source</strong> di OBS Studio (background otomatis transparan). Gunakan URL utama agar otomatis mengikuti Mode yang dipilih di Admin, atau gunakan parameter <code>?mode=a</code> / <code>?mode=b</code> / <code>?mode=c</code> untuk mengunci mode per source:</p>
+      <div class="url-list">
+        <div>
+          <label>URL Dinamis (Mengikuti Admin)</label>
+          <div id="obs-url" class="mono">http://localhost:8080/</div>
+        </div>
+        <div>
+          <label>URL Khusus Mode B (Streamlabs Chat Box)</label>
+          <div id="obs-url-b" class="mono">http://localhost:8080/?mode=b</div>
+        </div>
+        <div>
+          <label>URL Khusus Mode A &amp; Mode C</label>
+          <div id="obs-url-ac" class="mono">http://localhost:8080/?mode=a | http://localhost:8080/?mode=c</div>
+        </div>
+      </div>
     </section>
   </div>
 
   <script>
-    let ttsEnabled = true;
+    let activeMode = "a";
+    let isDraggingVolume = false;
+    let volumeTimer = null;
+    const ttsByMode = { a: true, b: false, c: false };
 
-    const obsUrlEl = document.getElementById("obs-url");
-    obsUrlEl.textContent = `${window.location.origin}/`;
+    const origin = window.location.origin;
+    document.getElementById("obs-url").textContent = `${origin}/`;
+    document.getElementById("obs-url-b").textContent = `${origin}/?mode=b`;
+    document.getElementById("obs-url-ac").textContent = `${origin}/?mode=a | ${origin}/?mode=c`;
+
+    function renderVolumeUI(percent) {
+      const clamped = Math.min(100, Math.max(0, Math.round(percent)));
+      document.getElementById("tts-volume").value = clamped;
+      document.getElementById("tts-volume-label").textContent = `${clamped}%`;
+    }
+
+    function renderModeUI() {
+      document.querySelectorAll(".mode-btn").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.mode === activeMode);
+      });
+      const enabled = Boolean(ttsByMode[activeMode]);
+      const ttsBtn = document.getElementById("tts-btn");
+      ttsBtn.textContent = `TTS: ${enabled ? "ON" : "OFF"}`;
+      ttsBtn.className = enabled ? "mint" : "secondary";
+    }
 
     async function refreshStatus() {
       try {
         const res = await fetch("/api/status");
         const data = await res.json();
+
+        if (data.mode && ["a", "b", "c"].includes(data.mode)) {
+          activeMode = data.mode;
+          renderModeUI();
+        }
+        if (!isDraggingVolume && typeof data.ttsVolume === "number") {
+          renderVolumeUI(data.ttsVolume * 100);
+        }
+        if (data.network) {
+          const lanPill = document.getElementById("lan-pill");
+          const lanNote = document.getElementById("lan-note");
+          const lanWrap = document.getElementById("lan-urls-wrap");
+          const lanUrls = document.getElementById("lan-urls");
+          if (data.network.exposed) {
+            lanPill.textContent = `LAN Exposed (${data.network.host}:${data.network.port})`;
+            lanPill.className = "pill ok";
+            lanNote.textContent = "Server terbuka untuk komputer lain dalam 1 jaringan LAN. (Catatan: Login Google OAuth tetap dilakukan via localhost di komputer ini.)";
+            const urls = Array.isArray(data.network.lanUrls) ? data.network.lanUrls : [];
+            if (urls.length > 0) {
+              lanUrls.textContent = urls.map((u) => `Overlay: ${u}  |  Admin: ${u}admin`).join("\n");
+              lanWrap.hidden = false;
+            } else {
+              lanWrap.hidden = true;
+            }
+          } else {
+            lanPill.textContent = "Localhost Only";
+            lanPill.className = "pill warn";
+            lanNote.innerHTML = "Hanya bisa diakses dari komputer ini. Untuk akses dari komputer lain dalam 1 jaringan LAN, set <code>EXPOSE_LAN=true</code> di <code>.env</code> atau jalankan dengan flag <code>-lan</code>.";
+            lanWrap.hidden = true;
+          }
+        }
 
         const cfgPill = document.getElementById("cfg-pill");
         cfgPill.textContent = data.auth.configured ? "Siap" : "Belum Diisi";
@@ -356,18 +510,71 @@
       });
     });
 
-    document.getElementById("tts-btn").addEventListener("click", async () => {
-      ttsEnabled = !ttsEnabled;
-      const btn = document.getElementById("tts-btn");
-      btn.textContent = `TTS: ${ttsEnabled ? "ON" : "OFF"}`;
-      btn.className = ttsEnabled ? "mint" : "secondary";
-      await fetch("/api/control", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "tts_toggle", enabled: ttsEnabled })
+    document.querySelectorAll(".mode-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const nextMode = btn.dataset.mode;
+        activeMode = nextMode;
+        renderModeUI();
+        await fetch("/api/control", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "set_mode", mode: nextMode })
+        });
       });
     });
 
+    document.getElementById("sim-chat-btn").addEventListener("click", async () => {
+      const samples = [
+        { type: "chat", author: "Andi_Kurniawan", message: "Halo bang, baru mampir nih!" },
+        { type: "chat", author: "Siti_Rahma", message: "Suaranya jernih banget hari ini" },
+        { type: "membership", author: "DikaPratama", message: "Baru join member nih!" },
+        { type: "superchat", author: "Budi_Santoso", amount: "Rp50.000", message: "Buat beli kopi bang!" },
+        { type: "chat", author: "RinaWati", message: "Gaskeun lanjut terusss" }
+      ];
+      for (const sample of samples) {
+        await fetch("/api/test-alert", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(sample)
+        });
+        await new Promise((resolve) => setTimeout(resolve, 180));
+      }
+    });
+
+    document.getElementById("tts-btn").addEventListener("click", async () => {
+      const nextTts = !ttsByMode[activeMode];
+      ttsByMode[activeMode] = nextTts;
+      renderModeUI();
+      await fetch("/api/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "tts_toggle", enabled: nextTts })
+      });
+    });
+
+    const volumeSlider = document.getElementById("tts-volume");
+    async function sendVolumeUpdate(percent) {
+      await fetch("/api/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "tts_volume", volume: percent / 100 })
+      });
+    }
+    volumeSlider.addEventListener("pointerdown", () => { isDraggingVolume = true; });
+    volumeSlider.addEventListener("pointerup", () => { isDraggingVolume = false; });
+    volumeSlider.addEventListener("input", () => {
+      const pct = Number(volumeSlider.value);
+      document.getElementById("tts-volume-label").textContent = `${pct}%`;
+      clearTimeout(volumeTimer);
+      volumeTimer = setTimeout(() => sendVolumeUpdate(pct), 120);
+    });
+    volumeSlider.addEventListener("change", () => {
+      isDraggingVolume = false;
+      clearTimeout(volumeTimer);
+      sendVolumeUpdate(Number(volumeSlider.value));
+    });
+
+    renderModeUI();
     refreshStatus();
     setInterval(refreshStatus, 3000);
   </script>

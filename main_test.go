@@ -1,0 +1,159 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"yt-saweria-overlay/internal/auth"
+	"yt-saweria-overlay/internal/ws"
+	"yt-saweria-overlay/internal/youtube"
+)
+
+func TestControlSetModeAndStatus(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	hub := ws.NewHub()
+	go hub.Run(ctx)
+
+	authMgr := auth.NewManager("cid", "csec", "http://localhost:8080/auth/callback", "")
+	poller := youtube.NewPoller(authMgr, hub)
+	srv := httptest.NewServer(newRouter(hub, authMgr, poller))
+	defer srv.Close()
+
+	// Default mode in /api/status should be "a".
+	resp, err := http.Get(srv.URL + "/api/status")
+	if err != nil {
+		t.Fatalf("GET /api/status error: %v", err)
+	}
+	defer resp.Body.Close()
+
+	var status struct {
+		Mode      string  `json:"mode"`
+		TTSVolume float64 `json:"ttsVolume"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&status); err != nil {
+		t.Fatalf("decode status error: %v", err)
+	}
+	if status.Mode != "a" || status.TTSVolume != 1.0 {
+		t.Fatalf("expected default mode 'a' and volume 1.0, got %+v", status)
+	}
+
+	// Connect WebSocket client to observe set_mode broadcast.
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("ws dial error: %v", err)
+	}
+	defer conn.Close()
+
+	// Switch to Mode B.
+	ctrlResp, err := http.Post(srv.URL+"/api/control", "application/json", bytes.NewBufferString(`{"action":"set_mode","mode":"b"}`))
+	if err != nil {
+		t.Fatalf("POST /api/control error: %v", err)
+	}
+	ctrlResp.Body.Close()
+	if ctrlResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for mode b, got %d", ctrlResp.StatusCode)
+	}
+
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, payload, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("ws ReadMessage error: %v", err)
+	}
+	var ev ws.Event
+	if err := json.Unmarshal(payload, &ev); err != nil {
+		t.Fatalf("unmarshal ws event error: %v", err)
+	}
+	if ev.Type != "control" || ev.Action != "set_mode" || ev.Mode != "b" {
+		t.Fatalf("unexpected ws event: %+v", ev)
+	}
+
+	// Invalid mode should return 400 Bad Request and keep mode "b".
+	badResp, err := http.Post(srv.URL+"/api/control", "application/json", bytes.NewBufferString(`{"action":"set_mode","mode":"z"}`))
+	if err != nil {
+		t.Fatalf("POST invalid mode error: %v", err)
+	}
+	badResp.Body.Close()
+	if badResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid mode, got %d", badResp.StatusCode)
+	}
+
+	resp2, err := http.Get(srv.URL + "/api/status")
+	if err != nil {
+		t.Fatalf("GET /api/status error: %v", err)
+	}
+	defer resp2.Body.Close()
+	var status2 struct {
+		Mode string `json:"mode"`
+	}
+	if err := json.NewDecoder(resp2.Body).Decode(&status2); err != nil {
+		t.Fatalf("decode status2 error: %v", err)
+	}
+	if status2.Mode != "b" {
+		t.Fatalf("expected persisted mode 'b', got %q", status2.Mode)
+	}
+
+	// Update TTS volume to 0.35.
+	volResp, err := http.Post(srv.URL+"/api/control", "application/json", bytes.NewBufferString(`{"action":"tts_volume","volume":0.35}`))
+	if err != nil {
+		t.Fatalf("POST tts_volume error: %v", err)
+	}
+	volResp.Body.Close()
+	if volResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for tts_volume, got %d", volResp.StatusCode)
+	}
+
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, volPayload, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("ws ReadMessage volume error: %v", err)
+	}
+	var volEv ws.Event
+	if err := json.Unmarshal(volPayload, &volEv); err != nil {
+		t.Fatalf("unmarshal volume event error: %v", err)
+	}
+	if volEv.Action != "tts_volume" || volEv.Volume == nil || *volEv.Volume != 0.35 {
+		t.Fatalf("unexpected volume ws event: %+v", volEv)
+	}
+
+	// Out-of-range volume should return 400 Bad Request.
+	badVolResp, err := http.Post(srv.URL+"/api/control", "application/json", bytes.NewBufferString(`{"action":"tts_volume","volume":1.5}`))
+	if err != nil {
+		t.Fatalf("POST invalid volume error: %v", err)
+	}
+	badVolResp.Body.Close()
+	if badVolResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid volume, got %d", badVolResp.StatusCode)
+	}
+}
+
+func TestIsExposeLANEnabled(t *testing.T) {
+	t.Setenv("EXPOSE_LAN", "")
+	t.Setenv("HOST", "")
+	if isExposeLANEnabled(false) {
+		t.Fatal("expected LAN exposure disabled by default")
+	}
+	if !isExposeLANEnabled(true) {
+		t.Fatal("expected LAN exposure enabled with -lan flag")
+	}
+
+	t.Setenv("EXPOSE_LAN", "true")
+	if !isExposeLANEnabled(false) {
+		t.Fatal("expected LAN exposure enabled when EXPOSE_LAN=true")
+	}
+
+	t.Setenv("EXPOSE_LAN", "")
+	t.Setenv("HOST", "0.0.0.0")
+	if !isExposeLANEnabled(false) {
+		t.Fatal("expected LAN exposure enabled when HOST=0.0.0.0")
+	}
+}

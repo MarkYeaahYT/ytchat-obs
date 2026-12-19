@@ -61,7 +61,10 @@ Isi kredensial Anda:
 GOOGLE_CLIENT_ID=your-google-client-id.apps.googleusercontent.com
 GOOGLE_CLIENT_SECRET=your-google-client-secret
 PORT=8080
+EXPOSE_LAN=false
 ```
+
+> **Akses dari Komputer Lain (1 Jaringan LAN):** Ubah `EXPOSE_LAN=true` di `.env` atau jalankan dengan flag `-lan` (`go run . -lan` / `yt-saweria-overlay-windows-amd64.exe -lan`). Alamat IP LAN akan tampil di log terminal dan di panel `/admin`. (Login Google OAuth tetap dilakukan via `localhost` di komputer tempat aplikasi berjalan.)
 
 ### 2. Jalankan dari Source atau Binary
 
@@ -84,9 +87,13 @@ Atau jalankan binary hasil compile dari folder `build/`:
 
 ### Parameter URL Opsional untuk Overlay
 Anda dapat menyesuaikan perilaku overlay melalui query string di OBS Browser Source:
-- `?tts=0` — Nonaktifkan Text-to-Speech bawaan (default aktif: `tts=1`).
-- `?duration=6000` — Durasi tampil tiap kartu alert dalam milidetik (default `6000`, minimal `2000`).
-- `?position=top` atau `?position=center` — Posisi kartu alert pada canvas (default `bottom`).
+- `?mode=a` | `?mode=b` | `?mode=c` — Mengunci tampilan overlay ke Mode A (Saweria Alert), Mode B (Streamlabs Chat Box), atau Mode C (Placeholder). Tanpa parameter ini, overlay mengikuti pilihan Mode di `/admin`.
+- `?tts=0` / `?tts=1` — Mengatur Text-to-Speech (default ON di Mode A, default OFF di Mode B & C).
+- `?volume=0.8` — Mengatur volume suara TTS (`0.0`–`1.0` atau `0`–`100`; tanpa parameter ini mengikuti slider di `/admin`).
+- `?duration=6000` — Durasi tampil tiap kartu alert Mode A dalam milidetik (default `6000`, minimal `2000`).
+- `?position=top` atau `?position=center` — Posisi overlay pada canvas (default `bottom`).
+- `?maxMessages=25` — Maksimal pesan yang tampil di Mode B Streamlabs Chat Box (default `25`, rentang `5–100`).
+- `?fade=15000` — Waktu auto-fadeout pesan di Mode B dalam milidetik (default `15000` / 15 detik; isi `0` untuk menonaktifkan).
 
 Contoh: `http://localhost:8080/?duration=5000&position=top&tts=1`
 

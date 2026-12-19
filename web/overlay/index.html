@@ -3,12 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>YouTube Live Chat Overlay (Saweria Style)</title>
+  <title>YouTube Live Chat Overlay</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <main id="stage" class="stage">
+  <main id="stage" class="stage" data-mode="a">
     <div id="alert-container" class="alert-container" aria-live="polite"></div>
+    <div id="chatbox-container" class="chatbox-container" aria-live="polite" hidden></div>
+    <div id="mode-c-container" class="mode-c-container" aria-live="polite" hidden></div>
   </main>
   <script src="app.js"></script>
 </body>

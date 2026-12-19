@@ -6,13 +6,16 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -24,13 +27,31 @@ import (
 //go:embed web
 var embeddedWeb embed.FS
 
+// NetworkInfo describes how the server is exposed on localhost or the local LAN.
+type NetworkInfo struct {
+	Exposed bool     `json:"exposed"`
+	Host    string   `json:"host"`
+	Port    string   `json:"port"`
+	LANURLs []string `json:"lanUrls"`
+}
+
 func main() {
+	lanFlag := flag.Bool("lan", false, "Expose server on local LAN (0.0.0.0) so other computers on the same network can access it")
+	flag.Parse()
+
 	loadDotEnv(".env")
 
 	port := strings.TrimSpace(os.Getenv("PORT"))
 	if port == "" {
 		port = "8080"
 	}
+	exposeLAN := isExposeLANEnabled(*lanFlag)
+	bindHost := "127.0.0.1"
+	if exposeLAN {
+		bindHost = "0.0.0.0"
+	}
+	netInfo := buildNetworkInfo(exposeLAN, bindHost, port)
+
 	clientID := strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID"))
 	clientSecret := strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET"))
 	redirectURL := fmt.Sprintf("http://localhost:%s/auth/callback", port)
@@ -47,10 +68,10 @@ func main() {
 
 	go poller.Run(ctx)
 
-	mux := newRouter(hub, authMgr, poller)
+	mux := newRouter(hub, authMgr, poller, netInfo)
 
 	srv := &http.Server{
-		Addr:              ":" + port,
+		Addr:              bindHost + ":" + port,
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -58,6 +79,14 @@ func main() {
 	go func() {
 		log.Printf("OBS Overlay : http://localhost:%s/", port)
 		log.Printf("Admin Panel : http://localhost:%s/admin", port)
+		if netInfo.Exposed {
+			log.Printf("LAN Mode    : ENABLED (listening on %s:%s)", bindHost, port)
+			for _, u := range netInfo.LANURLs {
+				log.Printf("LAN Access  : %s  |  Admin: %sadmin", u, u)
+			}
+		} else {
+			log.Printf("LAN Mode    : DISABLED (localhost only; set EXPOSE_LAN=true or pass -lan to expose)")
+		}
 		if !authMgr.IsConfigured() {
 			log.Printf("WARNING: GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET not set. Copy .env.example to .env and fill credentials.")
 		}
@@ -76,8 +105,102 @@ func main() {
 	}
 }
 
-func newRouter(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Poller) http.Handler {
+func isExposeLANEnabled(lanFlag bool) bool {
+	if lanFlag {
+		return true
+	}
+	val := strings.ToLower(strings.TrimSpace(os.Getenv("EXPOSE_LAN")))
+	if val == "1" || val == "true" || val == "yes" || val == "on" {
+		return true
+	}
+	return strings.TrimSpace(os.Getenv("HOST")) == "0.0.0.0"
+}
+
+func buildNetworkInfo(exposed bool, host, port string) NetworkInfo {
+	info := NetworkInfo{
+		Exposed: exposed,
+		Host:    host,
+		Port:    port,
+		LANURLs: []string{},
+	}
+	if !exposed {
+		return info
+	}
+	for _, ip := range getLocalLANIPs() {
+		info.LANURLs = append(info.LANURLs, fmt.Sprintf("http://%s:%s/", ip, port))
+	}
+	return info
+}
+
+func getLocalLANIPs() []string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var ips []string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			ipNet, ok := addr.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip4 := ipNet.IP.To4()
+			if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() {
+				continue
+			}
+			s := ip4.String()
+			if _, exists := seen[s]; !exists {
+				seen[s] = struct{}{}
+				ips = append(ips, s)
+			}
+		}
+	}
+	return ips
+}
+
+func isValidDisplayMode(mode string) bool {
+	return mode == "a" || mode == "b" || mode == "c"
+}
+
+func newRouter(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Poller, netInfos ...NetworkInfo) http.Handler {
 	mux := http.NewServeMux()
+
+	netInfo := NetworkInfo{Host: "127.0.0.1", Port: "8080", LANURLs: []string{}}
+	if len(netInfos) > 0 {
+		netInfo = netInfos[0]
+	}
+
+	var modeMu sync.RWMutex
+	displayMode := "a"
+	ttsVolume := 1.0
+	getMode := func() string {
+		modeMu.RLock()
+		defer modeMu.RUnlock()
+		return displayMode
+	}
+	setMode := func(m string) {
+		modeMu.Lock()
+		displayMode = m
+		modeMu.Unlock()
+	}
+	getVolume := func() float64 {
+		modeMu.RLock()
+		defer modeMu.RUnlock()
+		return ttsVolume
+	}
+	setVolume := func(v float64) {
+		modeMu.Lock()
+		ttsVolume = v
+		modeMu.Unlock()
+	}
 
 	// WebSocket endpoint for OBS overlay & admin
 	mux.HandleFunc("GET /ws", hub.ServeWS)
@@ -93,6 +216,9 @@ func newRouter(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Poller) http.
 			"auth":      authMgr.Status(),
 			"poller":    poller.State(),
 			"wsClients": hub.ClientCount(),
+			"mode":      getMode(),
+			"ttsVolume": getVolume(),
+			"network":   netInfo,
 		})
 	})
 
@@ -136,23 +262,48 @@ func newRouter(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Poller) http.
 
 	mux.HandleFunc("POST /api/control", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Action  string `json:"action"`
-			Enabled *bool  `json:"enabled"`
+			Action  string   `json:"action"`
+			Mode    string   `json:"mode"`
+			Enabled *bool    `json:"enabled"`
+			Volume  *float64 `json:"volume"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Action == "" {
 			http.Error(w, "invalid control payload", http.StatusBadRequest)
 			return
 		}
+
+		mode := strings.ToLower(strings.TrimSpace(req.Mode))
+		if req.Action == "set_mode" {
+			if !isValidDisplayMode(mode) {
+				http.Error(w, "invalid mode: must be a, b, or c", http.StatusBadRequest)
+				return
+			}
+			setMode(mode)
+		}
+		if req.Action == "tts_volume" {
+			if req.Volume == nil || *req.Volume < 0 || *req.Volume > 1 {
+				http.Error(w, "invalid volume: must be between 0.0 and 1.0", http.StatusBadRequest)
+				return
+			}
+			setVolume(*req.Volume)
+		}
+
 		ev := ws.Event{
 			Type:    "control",
 			Action:  req.Action,
+			Mode:    mode,
 			Enabled: req.Enabled,
+			Volume:  req.Volume,
 		}
 		if err := hub.BroadcastEvent(ev); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":        true,
+			"mode":      getMode(),
+			"ttsVolume": getVolume(),
+		})
 	})
 
 	mux.HandleFunc("POST /api/video-id", func(w http.ResponseWriter, r *http.Request) {
