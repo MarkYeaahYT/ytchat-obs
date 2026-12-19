@@ -4,4 +4,5 @@ build/
 *.exe
 *.bin
 yt-saweria-overlay
+.DS_Store
 
