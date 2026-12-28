@@ -114,3 +114,4 @@ jobs:
             release-assets/*.tar.gz
             release-assets/*.zip
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref, '-rc') || contains(github.ref, '-alpha') || contains(github.ref, '-beta') }}
