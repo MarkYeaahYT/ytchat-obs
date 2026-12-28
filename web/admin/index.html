@@ -205,6 +205,34 @@
       <a class="btn secondary" href="/" target="_blank">Buka Overlay OBS ↗</a>
     </section>
 
+    <section id="setup-card" class="card" hidden style="background:#fffbeb;">
+      <h2>Setup Awal (.env Tidak Terdeteksi / Belum Lengkap)</h2>
+      <p id="setup-desc" class="muted">File <code>.env</code> tidak ditemukan atau kredensial Google belum diisi. Masukkan kredensial di bawah untuk membuat/memperbarui <code>.env</code> secara otomatis tanpa perlu restart server.</p>
+      <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px;">
+        <div>
+          <label for="setup-client-id">Google Client ID</label>
+          <input id="setup-client-id" type="text" placeholder="xxxx.apps.googleusercontent.com" />
+        </div>
+        <div>
+          <label for="setup-client-secret">Google Client Secret</label>
+          <input id="setup-client-secret" type="password" placeholder="GOCSPX-..." />
+        </div>
+        <div>
+          <label for="setup-gemini-key">Gemini API Key (Opsional)</label>
+          <input id="setup-gemini-key" type="password" placeholder="AIza... (untuk Bang_Yapper AI)" />
+        </div>
+        <div>
+          <label for="setup-gemini-model">Gemini Model</label>
+          <input id="setup-gemini-model" type="text" value="gemini-2.5-flash" placeholder="gemini-2.5-flash" />
+        </div>
+      </div>
+      <div class="btn-row">
+        <button id="save-setup-btn" class="mint" type="button">Simpan ke .env</button>
+        <button id="close-setup-btn" class="secondary" type="button">Tutup</button>
+      </div>
+      <p id="setup-feedback" class="muted"></p>
+    </section>
+
     <div class="grid">
       <section class="card">
         <h2>1. Akun Google (OAuth 2.0)</h2>
@@ -223,6 +251,7 @@
         <div class="btn-row">
           <a class="btn mint" href="/auth/login">Login with Google</a>
           <button id="logout-btn" class="secondary" type="button">Logout</button>
+          <button id="open-setup-btn" class="cyan" type="button">Setup .env</button>
         </div>
         <p id="auth-note" class="muted"></p>
       </section>
@@ -412,6 +441,7 @@
     let isDraggingVolume = false;
     let volumeTimer = null;
     let yapperEnabled = false;
+    let manualSetupOpen = false;
     const ttsByMode = { a: true, b: false, c: false };
 
     const origin = window.location.origin;
@@ -474,6 +504,17 @@
         const cfgPill = document.getElementById("cfg-pill");
         cfgPill.textContent = data.auth.configured ? "Siap" : "Belum Diisi";
         cfgPill.className = "pill " + (data.auth.configured ? "ok" : "err");
+
+        const setupCard = document.getElementById("setup-card");
+        const needsSetup = !data.envExists || !data.auth.configured;
+        setupCard.hidden = !(needsSetup || manualSetupOpen);
+        if (!data.envExists) {
+          document.getElementById("setup-desc").innerHTML =
+            "File <code>.env</code> tidak terdeteksi. Isi kredensial di bawah untuk membuat <code>.env</code> otomatis dan langsung aktif tanpa restart.";
+        } else {
+          document.getElementById("setup-desc").innerHTML =
+            "Perbarui Google OAuth atau Gemini API Key di <code>.env</code>. Kolom yang dikosongkan tidak akan menimpa nilai yang sudah ada.";
+        }
 
         const authPill = document.getElementById("auth-pill");
         authPill.textContent = data.auth.authenticated ? "Terhubung" : "Belum Login";
@@ -693,6 +734,43 @@
       } finally {
         btn.disabled = false;
       }
+    });
+
+    document.getElementById("open-setup-btn").addEventListener("click", () => {
+      manualSetupOpen = true;
+      document.getElementById("setup-card").hidden = false;
+      document.getElementById("setup-card").scrollIntoView({ behavior: "smooth" });
+    });
+
+    document.getElementById("close-setup-btn").addEventListener("click", () => {
+      manualSetupOpen = false;
+      document.getElementById("setup-card").hidden = true;
+    });
+
+    document.getElementById("save-setup-btn").addEventListener("click", async () => {
+      const feedback = document.getElementById("setup-feedback");
+      const payload = {
+        googleClientId: document.getElementById("setup-client-id").value.trim(),
+        googleClientSecret: document.getElementById("setup-client-secret").value.trim(),
+        geminiApiKey: document.getElementById("setup-gemini-key").value.trim(),
+        geminiModel: document.getElementById("setup-gemini-model").value.trim()
+      };
+      const res = await fetch("/api/setup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) {
+        feedback.style.color = "#dc2626";
+        feedback.textContent = await res.text();
+        return;
+      }
+      feedback.style.color = "#15803d";
+      feedback.textContent = "Tersimpan ke .env dan langsung aktif!";
+      document.getElementById("setup-client-secret").value = "";
+      document.getElementById("setup-gemini-key").value = "";
+      manualSetupOpen = false;
+      refreshStatus();
     });
 
     renderModeUI();

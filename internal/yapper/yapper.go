@@ -97,6 +97,18 @@ func New(hub *ws.Hub, geminiAPIKey, geminiModel string) *Yapper {
 	}
 }
 
+// SetGeminiConfig updates Gemini API key and model at runtime.
+func (y *Yapper) SetGeminiConfig(apiKey, model string) {
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	y.geminiAPIKey = strings.TrimSpace(apiKey)
+	if m := strings.TrimSpace(model); m != "" {
+		y.geminiModel = m
+	} else if y.geminiModel == "" {
+		y.geminiModel = defaultGeminiModel
+	}
+}
+
 // UpdateConfig applies new configuration settings and resets the idle timer when enabled.
 func (y *Yapper) UpdateConfig(cfg Config) Status {
 	y.mu.Lock()

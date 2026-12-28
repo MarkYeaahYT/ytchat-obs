@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -155,5 +156,50 @@ func TestIsExposeLANEnabled(t *testing.T) {
 	t.Setenv("HOST", "0.0.0.0")
 	if !isExposeLANEnabled(false) {
 		t.Fatal("expected LAN exposure enabled when HOST=0.0.0.0")
+	}
+}
+
+func TestUpsertDotEnv(t *testing.T) {
+	dir := t.TempDir()
+	envPath := dir + "/.env"
+
+	if envFileExists(envPath) {
+		t.Fatal("expected .env not to exist yet")
+	}
+
+	err := upsertDotEnv(envPath, map[string]string{
+		"GOOGLE_CLIENT_ID":     "cid-123",
+		"GOOGLE_CLIENT_SECRET": "csec-456",
+		"GEMINI_API_KEY":       "gem-789",
+	}, "8080")
+	if err != nil {
+		t.Fatalf("upsertDotEnv create error: %v", err)
+	}
+	if !envFileExists(envPath) {
+		t.Fatal("expected .env to exist after upsertDotEnv")
+	}
+
+	// Update only GEMINI_MODEL and verify existing keys remain intact.
+	err = upsertDotEnv(envPath, map[string]string{
+		"GEMINI_MODEL": "gemini-2.5-flash",
+	}, "8080")
+	if err != nil {
+		t.Fatalf("upsertDotEnv update error: %v", err)
+	}
+
+	t.Setenv("GOOGLE_CLIENT_ID", "")
+	t.Setenv("GOOGLE_CLIENT_SECRET", "")
+	t.Setenv("GEMINI_API_KEY", "")
+	t.Setenv("GEMINI_MODEL", "")
+	loadDotEnv(envPath)
+
+	if got := os.Getenv("GOOGLE_CLIENT_ID"); got != "cid-123" {
+		t.Fatalf("expected GOOGLE_CLIENT_ID=cid-123, got %q", got)
+	}
+	if got := os.Getenv("GEMINI_API_KEY"); got != "gem-789" {
+		t.Fatalf("expected GEMINI_API_KEY=gem-789, got %q", got)
+	}
+	if got := os.Getenv("GEMINI_MODEL"); got != "gemini-2.5-flash" {
+		t.Fatalf("expected GEMINI_MODEL=gemini-2.5-flash, got %q", got)
 	}
 }

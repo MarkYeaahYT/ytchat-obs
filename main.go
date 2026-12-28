@@ -230,11 +230,71 @@ func newRouterWithYapper(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Pol
 			"mode":      getMode(),
 			"ttsVolume": getVolume(),
 			"network":   netInfo,
+			"envExists": envFileExists(".env"),
 		}
 		if yapperMgr != nil {
 			payload["yapper"] = yapperMgr.Status()
 		}
 		writeJSON(w, http.StatusOK, payload)
+	})
+
+	mux.HandleFunc("POST /api/setup", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			GoogleClientID     string `json:"googleClientId"`
+			GoogleClientSecret string `json:"googleClientSecret"`
+			GeminiAPIKey       string `json:"geminiApiKey"`
+			GeminiModel        string `json:"geminiModel"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid JSON payload", http.StatusBadRequest)
+			return
+		}
+
+		updates := map[string]string{}
+		if v := strings.TrimSpace(req.GoogleClientID); v != "" {
+			updates["GOOGLE_CLIENT_ID"] = v
+		}
+		if v := strings.TrimSpace(req.GoogleClientSecret); v != "" {
+			updates["GOOGLE_CLIENT_SECRET"] = v
+		}
+		if v := strings.TrimSpace(req.GeminiAPIKey); v != "" {
+			updates["GEMINI_API_KEY"] = v
+		}
+		if v := strings.TrimSpace(req.GeminiModel); v != "" {
+			updates["GEMINI_MODEL"] = v
+		}
+		if len(updates) == 0 {
+			http.Error(w, "isi minimal satu field konfigurasi", http.StatusBadRequest)
+			return
+		}
+
+		if err := upsertDotEnv(".env", updates, netInfo.Port); err != nil {
+			http.Error(w, fmt.Sprintf("gagal menyimpan .env: %v", err), http.StatusInternalServerError)
+			return
+		}
+
+		for k, v := range updates {
+			_ = os.Setenv(k, v)
+		}
+
+		effCID := strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID"))
+		effCSec := strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET"))
+		if effCID != "" || effCSec != "" {
+			authMgr.SetCredentials(effCID, effCSec)
+		}
+		if yapperMgr != nil {
+			yapperMgr.SetGeminiConfig(os.Getenv("GEMINI_API_KEY"), os.Getenv("GEMINI_MODEL"))
+		}
+
+		resp := map[string]any{
+			"ok":        true,
+			"envExists": envFileExists(".env"),
+			"auth":      authMgr.Status(),
+		}
+		if yapperMgr != nil {
+			resp["yapper"] = yapperMgr.Status()
+		}
+		writeJSON(w, http.StatusOK, resp)
 	})
 
 	if yapperMgr != nil {
@@ -420,4 +480,57 @@ func loadDotEnv(path string) {
 			_ = os.Setenv(key, val)
 		}
 	}
+}
+
+func envFileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+func upsertDotEnv(path string, updates map[string]string, defaultPort string) error {
+	var lines []string
+	seen := make(map[string]bool)
+
+	if data, err := os.ReadFile(path); err == nil {
+		rawLines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+		for _, line := range rawLines {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				lines = append(lines, line)
+				continue
+			}
+			k, _, ok := strings.Cut(strings.TrimPrefix(trimmed, "export "), "=")
+			if !ok {
+				lines = append(lines, line)
+				continue
+			}
+			key := strings.TrimSpace(k)
+			if newVal, hasUpdate := updates[key]; hasUpdate {
+				lines = append(lines, fmt.Sprintf("%s=%s", key, newVal))
+				seen[key] = true
+			} else {
+				lines = append(lines, line)
+				seen[key] = true
+			}
+		}
+	} else if defaultPort != "" {
+		lines = append(lines, fmt.Sprintf("PORT=%s", defaultPort))
+		seen["PORT"] = true
+	}
+
+	orderedKeys := []string{"GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GEMINI_API_KEY", "GEMINI_MODEL"}
+	for _, k := range orderedKeys {
+		if val, ok := updates[k]; ok && !seen[k] {
+			lines = append(lines, fmt.Sprintf("%s=%s", k, val))
+			seen[k] = true
+		}
+	}
+	for k, val := range updates {
+		if !seen[k] {
+			lines = append(lines, fmt.Sprintf("%s=%s", k, val))
+		}
+	}
+
+	out := strings.TrimRight(strings.Join(lines, "\n"), "\n") + "\n"
+	return os.WriteFile(path, []byte(out), 0600)
 }

@@ -64,7 +64,17 @@ func (m *Manager) SetOnAuth(fn func()) {
 
 // IsConfigured reports whether Google OAuth client credentials are present.
 func (m *Manager) IsConfigured() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	return m.config.ClientID != "" && m.config.ClientSecret != ""
+}
+
+// SetCredentials updates Google OAuth client credentials at runtime.
+func (m *Manager) SetCredentials(clientID, clientSecret string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.config.ClientID = clientID
+	m.config.ClientSecret = clientSecret
 }
 
 // Status returns the current authentication status.
@@ -73,7 +83,7 @@ func (m *Manager) Status() Status {
 	defer m.mu.RUnlock()
 
 	st := Status{
-		Configured: m.IsConfigured(),
+		Configured: m.config.ClientID != "" && m.config.ClientSecret != "",
 	}
 	if m.token != nil && m.token.AccessToken != "" {
 		st.Authenticated = true
