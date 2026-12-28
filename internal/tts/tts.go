@@ -12,11 +12,18 @@ import (
 	"sync"
 )
 
-const maxTextLen = 300
+const (
+	maxTextLen   = 300
+	maxCacheSize = 64
+)
 
 var (
 	macVoiceOnce sync.Once
 	macVoiceName string
+
+	cacheMu    sync.Mutex
+	wavCache   = make(map[string][]byte)
+	cacheOrder []string
 )
 
 // SynthesizeWAV generates a WAV audio payload for the given text using the OS native TTS engine.
@@ -24,6 +31,10 @@ func SynthesizeWAV(ctx context.Context, text string) ([]byte, error) {
 	clean := sanitizeText(text)
 	if clean == "" {
 		return nil, errors.New("empty text")
+	}
+
+	if cached := getCachedWAV(clean); cached != nil {
+		return cached, nil
 	}
 
 	tmpDir, err := os.MkdirTemp("", "ytchat-tts-*")
@@ -47,12 +58,38 @@ func SynthesizeWAV(ctx context.Context, text string) ([]byte, error) {
 		return nil, fmt.Errorf("native tts unsupported on %s", runtime.GOOS)
 	}
 
-	return os.ReadFile(outPath)
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		return nil, err
+	}
+	putCachedWAV(clean, data)
+	return data, nil
+}
+
+func getCachedWAV(key string) []byte {
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+	return wavCache[key]
+}
+
+func putCachedWAV(key string, data []byte) {
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+	if _, exists := wavCache[key]; exists {
+		return
+	}
+	wavCache[key] = data
+	cacheOrder = append(cacheOrder, key)
+	if len(cacheOrder) > maxCacheSize {
+		oldest := cacheOrder[0]
+		cacheOrder = cacheOrder[1:]
+		delete(wavCache, oldest)
+	}
 }
 
 func synthesizeMac(ctx context.Context, text, outPath string) error {
 	voice := detectMacIndonesianVoice(ctx)
-	args := []string{"-o", outPath, "--data-format=LEI16@22050"}
+	args := []string{"-o", outPath, "--data-format=LEI16@22050", "-r", "195"}
 	if voice != "" {
 		args = append(args, "-v", voice)
 	}
@@ -88,6 +125,7 @@ func synthesizeWindows(ctx context.Context, text, outPath string) error {
 	script := `
 Add-Type -AssemblyName System.Speech
 $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$synth.Rate = 1
 $synth.SetOutputToWaveFile($env:TTS_OUT)
 $synth.Speak($env:TTS_TEXT)
 $synth.Dispose()

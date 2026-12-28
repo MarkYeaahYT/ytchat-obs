@@ -154,6 +154,8 @@
       return;
     }
 
+    speakAlert(ev);
+
     if (currentMode === "a") {
       queue.push(ev);
       if (!isShowing) {
@@ -161,7 +163,6 @@
       }
     } else if (currentMode === "b") {
       appendChatboxMessage(ev);
-      speakAlert(ev);
     } else if (currentMode === "c") {
       renderModeC(ev);
     }
@@ -170,7 +171,9 @@
   function handleControlEvent(ev) {
     if (ev.action === "skip") {
       if (currentMode === "a") {
-        dismissCurrent();
+        dismissCurrent(true);
+      } else {
+        stopAllTts();
       }
       return;
     }
@@ -180,9 +183,7 @@
       if (currentMode === "c") {
         renderModeC(null);
       }
-      if ("speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
+      stopAllTts();
       return;
     }
     if (ev.action === "tts_toggle") {
@@ -277,19 +278,19 @@
     alertContainer.appendChild(card);
     activeCard = card;
 
-    speakAlert(item);
-
     activeTimer = setTimeout(() => {
-      dismissCurrent();
+      dismissCurrent(false);
     }, displayDurationMs);
   }
 
-  function dismissCurrent() {
+  function dismissCurrent(stopTts = false) {
     if (activeTimer) {
       clearTimeout(activeTimer);
       activeTimer = null;
     }
-    stopAllTts();
+    if (stopTts) {
+      stopAllTts();
+    }
     if (!activeCard) {
       processQueue();
       return;
@@ -530,12 +531,15 @@
       speakDelayTimer = null;
     }
 
-    if ("speechSynthesis" in window && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
-      window.speechSynthesis.cancel();
-      speakDelayTimer = setTimeout(() => speakText(text), 60);
-    } else {
-      speakText(text);
+    if ("speechSynthesis" in window) {
+      if (cachedVoices.length === 0) loadVoices();
+      if (cachedVoices.length > 0 && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
+        window.speechSynthesis.cancel();
+        speakDelayTimer = setTimeout(() => speakText(text), 40);
+        return;
+      }
     }
+    speakText(text);
   }
 
   function createAvatarElement(item, imgClass, fallbackClass) {
