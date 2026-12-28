@@ -14,18 +14,23 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"yt-saweria-overlay/internal/auth"
+	"yt-saweria-overlay/internal/tts"
 	"yt-saweria-overlay/internal/ws"
+	"yt-saweria-overlay/internal/yapper"
 	"yt-saweria-overlay/internal/youtube"
 )
 
 //go:embed web
 var embeddedWeb embed.FS
+
+var dotEnvPath = ".env"
 
 // NetworkInfo describes how the server is exposed on localhost or the local LAN.
 type NetworkInfo struct {
@@ -39,7 +44,7 @@ func main() {
 	lanFlag := flag.Bool("lan", false, "Expose server on local LAN (0.0.0.0) so other computers on the same network can access it")
 	flag.Parse()
 
-	loadDotEnv(".env")
+	loadDotEnv(dotEnvPath)
 
 	port := strings.TrimSpace(os.Getenv("PORT"))
 	if port == "" {
@@ -54,6 +59,8 @@ func main() {
 
 	clientID := strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID"))
 	clientSecret := strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET"))
+	geminiAPIKey := strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))
+	geminiModel := strings.TrimSpace(os.Getenv("GEMINI_MODEL"))
 	redirectURL := fmt.Sprintf("http://localhost:%s/auth/callback", port)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -64,11 +71,16 @@ func main() {
 
 	authMgr := auth.NewManager(clientID, clientSecret, redirectURL, "token.json")
 	poller := youtube.NewPoller(authMgr, hub)
+	yapperMgr := yapper.New(hub, geminiAPIKey, geminiModel)
+	applyYapperEnvConfig(yapperMgr)
+
 	authMgr.SetOnAuth(poller.Wake)
+	poller.SetActivitySink(yapperMgr)
 
 	go poller.Run(ctx)
+	go yapperMgr.Run(ctx)
 
-	mux := newRouter(hub, authMgr, poller, netInfo)
+	mux := newRouterWithYapper(hub, authMgr, poller, yapperMgr, netInfo)
 
 	srv := &http.Server{
 		Addr:              bindHost + ":" + port,
@@ -171,6 +183,10 @@ func isValidDisplayMode(mode string) bool {
 }
 
 func newRouter(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Poller, netInfos ...NetworkInfo) http.Handler {
+	return newRouterWithYapper(hub, authMgr, poller, nil, netInfos...)
+}
+
+func newRouterWithYapper(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Poller, yapperMgr *yapper.Yapper, netInfos ...NetworkInfo) http.Handler {
 	mux := http.NewServeMux()
 
 	netInfo := NetworkInfo{Host: "127.0.0.1", Port: "8080", LANURLs: []string{}}
@@ -211,16 +227,135 @@ func newRouter(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Poller, netIn
 	mux.HandleFunc("POST /auth/logout", authMgr.HandleLogout)
 
 	// Admin & control API endpoints
+	mux.HandleFunc("GET /api/tts", func(w http.ResponseWriter, r *http.Request) {
+		text := strings.TrimSpace(r.URL.Query().Get("text"))
+		if text == "" {
+			http.Error(w, "missing text", http.StatusBadRequest)
+			return
+		}
+		wav, err := tts.SynthesizeWAV(r.Context(), text)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "audio/wav")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(wav)
+	})
+
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{
+		payload := map[string]any{
 			"auth":      authMgr.Status(),
 			"poller":    poller.State(),
 			"wsClients": hub.ClientCount(),
 			"mode":      getMode(),
 			"ttsVolume": getVolume(),
 			"network":   netInfo,
-		})
+			"envExists": envFileExists(dotEnvPath),
+		}
+		if yapperMgr != nil {
+			payload["yapper"] = yapperMgr.Status()
+		}
+		writeJSON(w, http.StatusOK, payload)
 	})
+
+	mux.HandleFunc("POST /api/setup", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			GoogleClientID     string `json:"googleClientId"`
+			GoogleClientSecret string `json:"googleClientSecret"`
+			GeminiAPIKey       string `json:"geminiApiKey"`
+			GeminiModel        string `json:"geminiModel"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid JSON payload", http.StatusBadRequest)
+			return
+		}
+
+		updates := map[string]string{}
+		if v := strings.TrimSpace(req.GoogleClientID); v != "" {
+			updates["GOOGLE_CLIENT_ID"] = v
+		}
+		if v := strings.TrimSpace(req.GoogleClientSecret); v != "" {
+			updates["GOOGLE_CLIENT_SECRET"] = v
+		}
+		if v := strings.TrimSpace(req.GeminiAPIKey); v != "" {
+			updates["GEMINI_API_KEY"] = v
+		}
+		if v := strings.TrimSpace(req.GeminiModel); v != "" {
+			updates["GEMINI_MODEL"] = v
+		}
+		if len(updates) == 0 {
+			http.Error(w, "isi minimal satu field konfigurasi", http.StatusBadRequest)
+			return
+		}
+
+		if err := upsertDotEnv(dotEnvPath, updates, netInfo.Port); err != nil {
+			http.Error(w, fmt.Sprintf("gagal menyimpan .env: %v", err), http.StatusInternalServerError)
+			return
+		}
+
+		for k, v := range updates {
+			_ = os.Setenv(k, v)
+		}
+
+		effCID := strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID"))
+		effCSec := strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET"))
+		if effCID != "" || effCSec != "" {
+			authMgr.SetCredentials(effCID, effCSec)
+		}
+		if yapperMgr != nil {
+			yapperMgr.SetGeminiConfig(os.Getenv("GEMINI_API_KEY"), os.Getenv("GEMINI_MODEL"))
+		}
+
+		resp := map[string]any{
+			"ok":        true,
+			"envExists": envFileExists(dotEnvPath),
+			"auth":      authMgr.Status(),
+		}
+		if yapperMgr != nil {
+			resp["yapper"] = yapperMgr.Status()
+		}
+		writeJSON(w, http.StatusOK, resp)
+	})
+
+	if yapperMgr != nil {
+		mux.HandleFunc("POST /api/yapper/config", func(w http.ResponseWriter, r *http.Request) {
+			var cfg yapper.Config
+			if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+				http.Error(w, "invalid JSON payload", http.StatusBadRequest)
+				return
+			}
+			st := yapperMgr.UpdateConfig(cfg)
+			yapperUpdates := map[string]string{
+				"YAPPER_ENABLED":      strconv.FormatBool(st.Enabled),
+				"YAPPER_IDLE_SECONDS": strconv.Itoa(st.IdleSeconds),
+				"YAPPER_SOURCE":       st.Source,
+				"YAPPER_CATEGORY":     st.Category,
+			}
+			if err := upsertDotEnv(dotEnvPath, yapperUpdates, netInfo.Port); err == nil {
+				for k, v := range yapperUpdates {
+					_ = os.Setenv(k, v)
+				}
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":     true,
+				"yapper": st,
+			})
+		})
+
+		mux.HandleFunc("POST /api/yapper/trigger", func(w http.ResponseWriter, r *http.Request) {
+			ev, err := yapperMgr.TriggerNow(r.Context())
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":     true,
+				"event":  ev,
+				"yapper": yapperMgr.Status(),
+			})
+		})
+	}
 
 	mux.HandleFunc("POST /api/test-alert", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -377,4 +512,94 @@ func loadDotEnv(path string) {
 			_ = os.Setenv(key, val)
 		}
 	}
+}
+
+func applyYapperEnvConfig(y *yapper.Yapper) {
+	if y == nil {
+		return
+	}
+	st := y.Status()
+	cfg := yapper.Config{
+		Enabled:     st.Enabled,
+		IdleSeconds: st.IdleSeconds,
+		Source:      st.Source,
+		Category:    st.Category,
+	}
+	changed := false
+	if v := strings.TrimSpace(os.Getenv("YAPPER_ENABLED")); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			cfg.Enabled = b
+			changed = true
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("YAPPER_IDLE_SECONDS")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			cfg.IdleSeconds = n
+			changed = true
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("YAPPER_SOURCE")); v == "auto" || v == "local" {
+		cfg.Source = v
+		changed = true
+	}
+	if v := strings.TrimSpace(os.Getenv("YAPPER_CATEGORY")); v != "" {
+		cfg.Category = v
+		changed = true
+	}
+	if changed {
+		y.UpdateConfig(cfg)
+	}
+}
+
+func envFileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+func upsertDotEnv(path string, updates map[string]string, defaultPort string) error {
+	var lines []string
+	seen := make(map[string]bool)
+
+	if data, err := os.ReadFile(path); err == nil {
+		rawLines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+		for _, line := range rawLines {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				lines = append(lines, line)
+				continue
+			}
+			k, _, ok := strings.Cut(strings.TrimPrefix(trimmed, "export "), "=")
+			if !ok {
+				lines = append(lines, line)
+				continue
+			}
+			key := strings.TrimSpace(k)
+			if newVal, hasUpdate := updates[key]; hasUpdate {
+				lines = append(lines, fmt.Sprintf("%s=%s", key, newVal))
+				seen[key] = true
+			} else {
+				lines = append(lines, line)
+				seen[key] = true
+			}
+		}
+	} else if defaultPort != "" {
+		lines = append(lines, fmt.Sprintf("PORT=%s", defaultPort))
+		seen["PORT"] = true
+	}
+
+	orderedKeys := []string{"GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GEMINI_API_KEY", "GEMINI_MODEL"}
+	for _, k := range orderedKeys {
+		if val, ok := updates[k]; ok && !seen[k] {
+			lines = append(lines, fmt.Sprintf("%s=%s", k, val))
+			seen[k] = true
+		}
+	}
+	for k, val := range updates {
+		if !seen[k] {
+			lines = append(lines, fmt.Sprintf("%s=%s", k, val))
+		}
+	}
+
+	out := strings.TrimRight(strings.Join(lines, "\n"), "\n") + "\n"
+	return os.WriteFile(path, []byte(out), 0600)
 }
