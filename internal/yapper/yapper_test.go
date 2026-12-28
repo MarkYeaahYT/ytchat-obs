@@ -101,7 +101,7 @@ func TestTriggerNowGeminiAndFallback(t *testing.T) {
 	}))
 	defer geminiSrv.Close()
 
-	y := New(hub, "test-api-key", "gemini-2.5-flash")
+	y := New(hub, "test-api-key", "gemini-3.5-flash-lite")
 	y.geminiBaseURL = geminiSrv.URL
 	y.SetStreamContext(true, "Push Rank Elden Ring Malam Ini")
 	y.RecordChat("Andi", "Bang coba lawan Malenia tanpa summon!")

@@ -19,7 +19,7 @@ const (
 	AuthorName         = "Bang_Yapper"
 	defaultIdleSeconds = 180
 	minIdleSeconds     = 15
-	defaultGeminiModel = "gemini-2.5-flash"
+	defaultGeminiModel = "gemini-3.5-flash-lite"
 	defaultGeminiBase  = "https://generativelanguage.googleapis.com/v1beta"
 	maxChatContext     = 15
 )

@@ -182,7 +182,7 @@ func TestUpsertDotEnv(t *testing.T) {
 
 	// Update only GEMINI_MODEL and verify existing keys remain intact.
 	err = upsertDotEnv(envPath, map[string]string{
-		"GEMINI_MODEL": "gemini-2.5-flash",
+		"GEMINI_MODEL": "gemini-3.5-flash-lite",
 	}, "8080")
 	if err != nil {
 		t.Fatalf("upsertDotEnv update error: %v", err)
@@ -200,8 +200,8 @@ func TestUpsertDotEnv(t *testing.T) {
 	if got := os.Getenv("GEMINI_API_KEY"); got != "gem-789" {
 		t.Fatalf("expected GEMINI_API_KEY=gem-789, got %q", got)
 	}
-	if got := os.Getenv("GEMINI_MODEL"); got != "gemini-2.5-flash" {
-		t.Fatalf("expected GEMINI_MODEL=gemini-2.5-flash, got %q", got)
+	if got := os.Getenv("GEMINI_MODEL"); got != "gemini-3.5-flash-lite" {
+		t.Fatalf("expected GEMINI_MODEL=gemini-3.5-flash-lite, got %q", got)
 	}
 }
 
