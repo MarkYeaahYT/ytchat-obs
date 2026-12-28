@@ -221,10 +221,6 @@
           <label for="setup-gemini-key">Gemini API Key (Opsional)</label>
           <input id="setup-gemini-key" type="password" placeholder="AIza... (untuk Bang_Yapper AI)" />
         </div>
-        <div>
-          <label for="setup-gemini-model">Gemini Model</label>
-          <input id="setup-gemini-model" type="text" value="gemini-2.5-flash" placeholder="gemini-2.5-flash" />
-        </div>
       </div>
       <div class="btn-row">
         <button id="save-setup-btn" class="mint" type="button">Simpan ke .env</button>
@@ -403,11 +399,15 @@
         <button id="yapper-trigger-btn" class="cyan" type="button">Pancing Topik Sekarang</button>
       </div>
       <div style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap;">
-        <div style="flex:1; min-width:220px;">
+        <div style="flex:2; min-width:200px;">
           <label for="yapper-gemini-key">Gemini API Key (Simpan ke .env)</label>
-          <input id="yapper-gemini-key" type="password" placeholder="AIza... (kosongkan jika pakai mode lokal)" />
+          <input id="yapper-gemini-key" type="password" placeholder="AIza... (kosongkan jika tidak diubah)" />
         </div>
-        <button id="yapper-save-key-btn" class="mint" type="button">Simpan Key</button>
+        <div style="flex:1; min-width:160px;">
+          <label for="yapper-gemini-model">Gemini Model</label>
+          <input id="yapper-gemini-model" type="text" value="gemini-2.5-flash" placeholder="gemini-2.5-flash" />
+        </div>
+        <button id="yapper-save-key-btn" class="mint" type="button">Simpan AI</button>
       </div>
       <p id="yapper-note" class="muted"></p>
     </section>
@@ -581,6 +581,10 @@
           document.getElementById("yapper-idle").value = String(data.yapper.idleSeconds || 180);
           document.getElementById("yapper-source").value = data.yapper.source || "auto";
           document.getElementById("yapper-category").value = data.yapper.category || "all";
+          const modelInput = document.getElementById("yapper-gemini-model");
+          if (document.activeElement !== modelInput && data.yapper.geminiModel) {
+            modelInput.value = data.yapper.geminiModel;
+          }
           document.getElementById("yapper-note").textContent = data.yapper.lastError
             ? `Fallback lokal dipakai (${data.yapper.lastError})`
             : (data.yapper.lastSource ? `Sumber terakhir: ${data.yapper.lastSource}` : "");
@@ -759,23 +763,25 @@
 
     document.getElementById("yapper-save-key-btn").addEventListener("click", async () => {
       const input = document.getElementById("yapper-gemini-key");
+      const modelInput = document.getElementById("yapper-gemini-model");
       const note = document.getElementById("yapper-note");
       const key = input.value.trim();
-      if (!key) {
-        note.textContent = "Masukkan Gemini API Key terlebih dahulu.";
+      const model = modelInput.value.trim();
+      if (!key && !model) {
+        note.textContent = "Masukkan Gemini API Key atau Gemini Model terlebih dahulu.";
         return;
       }
       const res = await fetch("/api/setup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ geminiApiKey: key })
+        body: JSON.stringify({ geminiApiKey: key, geminiModel: model })
       });
       if (!res.ok) {
         note.textContent = await res.text();
         return;
       }
       input.value = "";
-      note.textContent = "Gemini API Key tersimpan ke .env dan langsung aktif!";
+      note.textContent = "Konfigurasi Gemini AI tersimpan ke .env dan langsung aktif!";
       refreshStatus();
     });
 
@@ -795,8 +801,7 @@
       const payload = {
         googleClientId: document.getElementById("setup-client-id").value.trim(),
         googleClientSecret: document.getElementById("setup-client-secret").value.trim(),
-        geminiApiKey: document.getElementById("setup-gemini-key").value.trim(),
-        geminiModel: document.getElementById("setup-gemini-model").value.trim()
+        geminiApiKey: document.getElementById("setup-gemini-key").value.trim()
       };
       const res = await fetch("/api/setup", {
         method: "POST",
