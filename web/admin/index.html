@@ -734,12 +734,26 @@
 
     document.getElementById("yapper-trigger-btn").addEventListener("click", async () => {
       const btn = document.getElementById("yapper-trigger-btn");
+      const note = document.getElementById("yapper-note");
       btn.disabled = true;
+      const prevText = btn.textContent;
+      btn.textContent = "Memancing topik...";
       try {
-        await fetch("/api/yapper/trigger", { method: "POST" });
+        const res = await fetch("/api/yapper/trigger", { method: "POST" });
+        if (!res.ok) {
+          note.textContent = `Gagal memancing (${res.status}): ${await res.text()}`;
+          return;
+        }
+        const data = await res.json();
+        if (data && data.event && data.event.message) {
+          note.textContent = `Terkirim: "${data.event.message}"`;
+        }
         refreshStatus();
+      } catch (err) {
+        note.textContent = `Error koneksi: ${err.message}`;
       } finally {
         btn.disabled = false;
+        btn.textContent = prevText;
       }
     });
 

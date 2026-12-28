@@ -14,6 +14,7 @@ import (
 	"github.com/gorilla/websocket"
 	"yt-saweria-overlay/internal/auth"
 	"yt-saweria-overlay/internal/ws"
+	"yt-saweria-overlay/internal/yapper"
 	"yt-saweria-overlay/internal/youtube"
 )
 
@@ -201,5 +202,63 @@ func TestUpsertDotEnv(t *testing.T) {
 	}
 	if got := os.Getenv("GEMINI_MODEL"); got != "gemini-2.5-flash" {
 		t.Fatalf("expected GEMINI_MODEL=gemini-2.5-flash, got %q", got)
+	}
+}
+
+func TestYapperAPITriggerAndConfig(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	hub := ws.NewHub()
+	go hub.Run(ctx)
+
+	authMgr := auth.NewManager("", "", "http://localhost:8080/auth/callback", "")
+	poller := youtube.NewPoller(authMgr, hub)
+	yapperMgr := yapper.New(hub, "", "")
+
+	srv := httptest.NewServer(newRouterWithYapper(hub, authMgr, poller, yapperMgr))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("failed to dial ws: %v", err)
+	}
+	defer conn.Close()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for hub.ClientCount() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cfgResp, err := http.Post(srv.URL+"/api/yapper/config", "application/json", bytes.NewBufferString(`{"enabled":true,"idleSeconds":30,"source":"local","category":"gaming"}`))
+	if err != nil {
+		t.Fatalf("POST /api/yapper/config error: %v", err)
+	}
+	cfgResp.Body.Close()
+	if cfgResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for yapper config, got %d", cfgResp.StatusCode)
+	}
+
+	trigResp, err := http.Post(srv.URL+"/api/yapper/trigger", "application/json", nil)
+	if err != nil {
+		t.Fatalf("POST /api/yapper/trigger error: %v", err)
+	}
+	trigResp.Body.Close()
+	if trigResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for yapper trigger, got %d", trigResp.StatusCode)
+	}
+
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, payload, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("ws ReadMessage error: %v", err)
+	}
+	var ev ws.Event
+	if err := json.Unmarshal(payload, &ev); err != nil {
+		t.Fatalf("unmarshal error: %v", err)
+	}
+	if ev.Author != yapper.AuthorName || ev.Type != "chat" || ev.Message == "" {
+		t.Fatalf("unexpected yapper ws event: %+v", ev)
 	}
 }
