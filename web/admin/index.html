@@ -341,6 +341,7 @@
           <button id="skip-btn" class="secondary" type="button">Skip Alert</button>
           <button id="clear-btn" class="coral" type="button">Clear Queue</button>
           <button id="tts-btn" class="mint" type="button">TTS: ON</button>
+          <button id="tts-test-local-btn" class="secondary" type="button">Tes Suara Browser</button>
         </div>
         <div class="volume-box">
           <div class="volume-header">
@@ -694,6 +695,33 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "tts_toggle", enabled: nextTts })
       });
+    });
+
+    document.getElementById("tts-test-local-btn").addEventListener("click", () => {
+      if (!("speechSynthesis" in window)) {
+        alert("Browser ini tidak mendukung Web Speech API (speechSynthesis).");
+        return;
+      }
+      const voices = window.speechSynthesis.getVoices();
+      if (!voices || voices.length === 0) {
+        alert("Tidak ada voice TTS yang terdeteksi di browser/OBS ini.");
+        return;
+      }
+      const u = new SpeechSynthesisUtterance("Tes suara Bang Yapper berhasil.");
+      const idV = voices.find((v) => v.lang.toLowerCase().startsWith("id"));
+      if (idV) {
+        u.voice = idV;
+        u.lang = idV.lang;
+      } else {
+        u.voice = voices[0];
+        u.lang = voices[0].lang;
+      }
+      u.volume = Number(document.getElementById("tts-volume").value) / 100;
+      window.speechSynthesis.cancel();
+      setTimeout(() => {
+        window.speechSynthesis.resume();
+        window.speechSynthesis.speak(u);
+      }, 50);
     });
 
     const volumeSlider = document.getElementById("tts-volume");

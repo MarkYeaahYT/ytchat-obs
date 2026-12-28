@@ -409,6 +409,7 @@
   let speakDelayTimer = null;
   let lastPendingText = "";
   let unlockBanner = null;
+  let activeUtterance = null;
 
   function loadVoices() {
     if (!("speechSynthesis" in window)) return;
@@ -481,7 +482,8 @@
   function speakText(text) {
     if (!text || !("speechSynthesis" in window)) return;
     const utter = new SpeechSynthesisUtterance(text);
-    utter.rate = 1.02;
+    activeUtterance = utter;
+    utter.rate = 1.0;
     utter.volume = ttsVolume;
 
     if (cachedVoices.length === 0) loadVoices();
@@ -489,10 +491,18 @@
     if (idVoice) {
       utter.voice = idVoice;
       utter.lang = idVoice.lang;
+    } else if (cachedVoices.length > 0) {
+      utter.voice = cachedVoices[0];
+      utter.lang = cachedVoices[0].lang;
     }
+
+    utter.onend = () => {
+      if (activeUtterance === utter) activeUtterance = null;
+    };
 
     utter.onerror = (e) => {
       console.warn("TTS error:", e.error);
+      if (activeUtterance === utter) activeUtterance = null;
       if (e.error === "not-allowed") {
         lastPendingText = text;
         showTtsUnlockPrompt();
