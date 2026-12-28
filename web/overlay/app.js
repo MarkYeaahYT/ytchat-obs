@@ -405,34 +405,74 @@
   }
 
   /* === Shared Helpers === */
+  let cachedVoices = [];
+  let speakDelayTimer = null;
+
+  function loadVoices() {
+    if (!("speechSynthesis" in window)) return;
+    const list = window.speechSynthesis.getVoices();
+    if (list && list.length > 0) {
+      cachedVoices = list;
+    }
+  }
+  if ("speechSynthesis" in window) {
+    loadVoices();
+    if ("onvoiceschanged" in window.speechSynthesis) {
+      window.speechSynthesis.onvoiceschanged = loadVoices;
+    }
+  }
+
   function speakAlert(item) {
     if (!isTtsEnabled() || ttsVolume <= 0 || !("speechSynthesis" in window)) return;
 
+    const cleanAuthor = (item.author || "Penonton").replace(/_/g, " ");
     const parts = [];
     if (item.type === "superchat" && item.amount) {
-      parts.push(`${item.author} mengirim super chat ${item.amount}.`);
+      parts.push(`${cleanAuthor} mengirim super chat ${item.amount}.`);
     } else if (item.type === "membership") {
-      parts.push(`${item.author}.`);
+      parts.push(`${cleanAuthor}.`);
     } else {
-      parts.push(`${item.author} berkata.`);
+      parts.push(`${cleanAuthor} berkata.`);
     }
     if (item.message) {
       parts.push(item.message);
     }
 
-    const utter = new SpeechSynthesisUtterance(parts.join(" "));
-    utter.lang = "id-ID";
-    utter.rate = 1.02;
-    utter.volume = ttsVolume;
+    const speakNow = () => {
+      const utter = new SpeechSynthesisUtterance(parts.join(" "));
+      utter.lang = "id-ID";
+      utter.rate = 1.02;
+      utter.volume = ttsVolume;
 
-    const voices = window.speechSynthesis.getVoices();
-    const idVoice = voices.find((v) => v.lang.toLowerCase().startsWith("id"));
-    if (idVoice) {
-      utter.voice = idVoice;
+      if (cachedVoices.length === 0) loadVoices();
+      const idVoice = cachedVoices.find((v) => v.lang.toLowerCase().startsWith("id"));
+      if (idVoice) {
+        utter.voice = idVoice;
+      }
+
+      utter.onerror = (e) => {
+        console.warn("TTS error:", e.error);
+      };
+
+      try {
+        window.speechSynthesis.resume();
+        window.speechSynthesis.speak(utter);
+      } catch (err) {
+        console.warn("TTS speak failed:", err);
+      }
+    };
+
+    if (speakDelayTimer) {
+      clearTimeout(speakDelayTimer);
+      speakDelayTimer = null;
     }
 
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(utter);
+    if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+      window.speechSynthesis.cancel();
+      speakDelayTimer = setTimeout(speakNow, 60);
+    } else {
+      speakNow();
+    }
   }
 
   function createAvatarElement(item, imgClass, fallbackClass) {

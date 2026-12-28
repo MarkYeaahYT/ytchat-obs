@@ -449,6 +449,7 @@
     let volumeTimer = null;
     let yapperEnabled = false;
     let manualSetupOpen = false;
+    let setupDismissed = false;
     const ttsByMode = { a: true, b: false, c: false };
 
     const origin = window.location.origin;
@@ -514,7 +515,7 @@
 
         const setupCard = document.getElementById("setup-card");
         const needsSetup = !data.envExists || !data.auth.configured;
-        setupCard.hidden = !(needsSetup || manualSetupOpen);
+        setupCard.hidden = !(manualSetupOpen || (needsSetup && !setupDismissed));
         if (!data.envExists) {
           document.getElementById("setup-desc").innerHTML =
             "File <code>.env</code> tidak terdeteksi. Isi kredensial di bawah untuk membuat <code>.env</code> otomatis dan langsung aktif tanpa restart.";
@@ -790,12 +791,14 @@
 
     document.getElementById("open-setup-btn").addEventListener("click", () => {
       manualSetupOpen = true;
+      setupDismissed = false;
       document.getElementById("setup-card").hidden = false;
       document.getElementById("setup-card").scrollIntoView({ behavior: "smooth" });
     });
 
     document.getElementById("close-setup-btn").addEventListener("click", () => {
       manualSetupOpen = false;
+      setupDismissed = true;
       document.getElementById("setup-card").hidden = true;
     });
 
@@ -821,6 +824,7 @@
       document.getElementById("setup-client-secret").value = "";
       document.getElementById("setup-gemini-key").value = "";
       manualSetupOpen = false;
+      setupDismissed = true;
       refreshStatus();
     });
 
