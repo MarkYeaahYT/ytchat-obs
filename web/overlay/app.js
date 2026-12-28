@@ -408,8 +408,6 @@
   /* === Shared Helpers === */
   let cachedVoices = [];
   let speakDelayTimer = null;
-  let lastPendingText = "";
-  let unlockBanner = null;
   let activeUtterance = null;
   let activeAudio = null;
 
@@ -445,60 +443,6 @@
     }
   }
 
-  function showTtsUnlockPrompt() {
-    if (unlockBanner) return;
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.textContent = "Klik halaman ini untuk aktifkan suara TTS";
-    btn.style.cssText = [
-      "position:fixed",
-      "right:16px",
-      "bottom:16px",
-      "z-index:9999",
-      "padding:8px 12px",
-      "font-family:inherit",
-      "font-size:12px",
-      "font-weight:800",
-      "background:#faae2b",
-      "color:#18181b",
-      "border:3px solid #18181b",
-      "border-radius:10px",
-      "box-shadow:3px 3px 0 #18181b",
-      "cursor:pointer"
-    ].join(";");
-    btn.addEventListener("click", () => {
-      unlockTts();
-    });
-    document.body.appendChild(btn);
-    unlockBanner = btn;
-  }
-
-  function hideTtsUnlockPrompt() {
-    if (unlockBanner && unlockBanner.parentNode) {
-      unlockBanner.parentNode.removeChild(unlockBanner);
-    }
-    unlockBanner = null;
-  }
-
-  function unlockTts() {
-    hideTtsUnlockPrompt();
-    if (!("speechSynthesis" in window)) return;
-    try {
-      window.speechSynthesis.resume();
-      if (lastPendingText) {
-        const text = lastPendingText;
-        lastPendingText = "";
-        speakText(text);
-      }
-    } catch (err) {
-      console.warn("TTS unlock failed:", err);
-    }
-  }
-
-  window.addEventListener("pointerdown", () => {
-    if (unlockBanner) unlockTts();
-  });
-
   function speakWithBackendAudio(text) {
     stopAllTts();
     const audio = new Audio(`/api/tts?text=${encodeURIComponent(text)}`);
@@ -517,10 +461,6 @@
     if (p && typeof p.catch === "function") {
       p.catch((err) => {
         console.warn("Audio TTS playback blocked:", err);
-        if (err && err.name === "NotAllowedError") {
-          lastPendingText = text;
-          showTtsUnlockPrompt();
-        }
       });
     }
   }
@@ -551,10 +491,7 @@
         utter.onerror = (e) => {
           console.warn("TTS error:", e.error);
           if (activeUtterance === utter) activeUtterance = null;
-          if (e.error === "not-allowed") {
-            lastPendingText = text;
-            showTtsUnlockPrompt();
-          } else {
+          if (e.error !== "not-allowed") {
             speakWithBackendAudio(text);
           }
         };
