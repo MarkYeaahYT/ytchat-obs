@@ -21,6 +21,7 @@ import (
 
 	"yt-saweria-overlay/internal/auth"
 	"yt-saweria-overlay/internal/ws"
+	"yt-saweria-overlay/internal/yapper"
 	"yt-saweria-overlay/internal/youtube"
 )
 
@@ -54,6 +55,8 @@ func main() {
 
 	clientID := strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID"))
 	clientSecret := strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET"))
+	geminiAPIKey := strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))
+	geminiModel := strings.TrimSpace(os.Getenv("GEMINI_MODEL"))
 	redirectURL := fmt.Sprintf("http://localhost:%s/auth/callback", port)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -64,11 +67,15 @@ func main() {
 
 	authMgr := auth.NewManager(clientID, clientSecret, redirectURL, "token.json")
 	poller := youtube.NewPoller(authMgr, hub)
+	yapperMgr := yapper.New(hub, geminiAPIKey, geminiModel)
+
 	authMgr.SetOnAuth(poller.Wake)
+	poller.SetActivitySink(yapperMgr)
 
 	go poller.Run(ctx)
+	go yapperMgr.Run(ctx)
 
-	mux := newRouter(hub, authMgr, poller, netInfo)
+	mux := newRouterWithYapper(hub, authMgr, poller, yapperMgr, netInfo)
 
 	srv := &http.Server{
 		Addr:              bindHost + ":" + port,
@@ -171,6 +178,10 @@ func isValidDisplayMode(mode string) bool {
 }
 
 func newRouter(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Poller, netInfos ...NetworkInfo) http.Handler {
+	return newRouterWithYapper(hub, authMgr, poller, nil, netInfos...)
+}
+
+func newRouterWithYapper(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Poller, yapperMgr *yapper.Yapper, netInfos ...NetworkInfo) http.Handler {
 	mux := http.NewServeMux()
 
 	netInfo := NetworkInfo{Host: "127.0.0.1", Port: "8080", LANURLs: []string{}}
@@ -212,15 +223,47 @@ func newRouter(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Poller, netIn
 
 	// Admin & control API endpoints
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{
+		payload := map[string]any{
 			"auth":      authMgr.Status(),
 			"poller":    poller.State(),
 			"wsClients": hub.ClientCount(),
 			"mode":      getMode(),
 			"ttsVolume": getVolume(),
 			"network":   netInfo,
-		})
+		}
+		if yapperMgr != nil {
+			payload["yapper"] = yapperMgr.Status()
+		}
+		writeJSON(w, http.StatusOK, payload)
 	})
+
+	if yapperMgr != nil {
+		mux.HandleFunc("POST /api/yapper/config", func(w http.ResponseWriter, r *http.Request) {
+			var cfg yapper.Config
+			if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+				http.Error(w, "invalid JSON payload", http.StatusBadRequest)
+				return
+			}
+			st := yapperMgr.UpdateConfig(cfg)
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":     true,
+				"yapper": st,
+			})
+		})
+
+		mux.HandleFunc("POST /api/yapper/trigger", func(w http.ResponseWriter, r *http.Request) {
+			ev, err := yapperMgr.TriggerNow(r.Context())
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":     true,
+				"event":  ev,
+				"yapper": yapperMgr.Status(),
+			})
+		})
+	}
 
 	mux.HandleFunc("POST /api/test-alert", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

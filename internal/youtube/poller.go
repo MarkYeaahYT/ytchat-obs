@@ -38,6 +38,12 @@ type PollerState struct {
 	LastError         string `json:"lastError,omitempty"`
 }
 
+// ActivitySink receives live stream state and forwarded chat messages (e.g. for Bang_Yapper).
+type ActivitySink interface {
+	RecordChat(author, message string)
+	SetStreamContext(live bool, title string)
+}
+
 // Poller periodically discovers the active YouTube live chat and broadcasts new messages.
 type Poller struct {
 	auth    *auth.Manager
@@ -45,6 +51,7 @@ type Poller struct {
 	baseURL string
 
 	mu                sync.RWMutex
+	sink              ActivitySink
 	manualVideoID     string
 	streamStatus      string
 	videoID           string
@@ -71,6 +78,13 @@ func NewPoller(authMgr *auth.Manager, hub *ws.Hub) *Poller {
 		seen:            make(map[string]struct{}),
 		wakeCh:          make(chan struct{}, 1),
 	}
+}
+
+// SetActivitySink registers an ActivitySink to receive stream context and chat activity.
+func (p *Poller) SetActivitySink(sink ActivitySink) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sink = sink
 }
 
 // Wake interrupts the current sleep interval so the poller re-evaluates immediately.
@@ -209,9 +223,15 @@ func (p *Poller) step(ctx context.Context) time.Duration {
 
 func (p *Poller) setStatus(status, errMsg string) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.streamStatus = status
 	p.lastError = errMsg
+	sink := p.sink
+	title := p.streamTitle
+	p.mu.Unlock()
+
+	if sink != nil {
+		sink.SetStreamContext(status == "live", title)
+	}
 }
 
 func (p *Poller) fetchActiveBroadcast(ctx context.Context, client *http.Client) (chatID, title, videoID string, err error) {
@@ -292,7 +312,11 @@ func (p *Poller) pollMessages(ctx context.Context, client *http.Client, chatID s
 		if err := p.hub.BroadcastEvent(ev); err == nil {
 			p.mu.Lock()
 			p.messagesForwarded++
+			sink := p.sink
 			p.mu.Unlock()
+			if sink != nil && ev.Message != "" {
+				sink.RecordChat(ev.Author, ev.Message)
+			}
 		}
 	}
 

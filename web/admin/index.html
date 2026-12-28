@@ -327,7 +327,57 @@
     </div>
 
     <section class="card">
-      <h2>5. Panduan OBS Browser Source &amp; Akses LAN</h2>
+      <h2>5. Bot Yapper (Bang_Yapper — Pemancing Topik)</h2>
+      <p class="muted">Saat chat sepi selama durasi idle (dan siaran berstatus <code>live</code>), <strong>Bang_Yapper</strong> otomatis melemparkan topik obrolan yang melebur bersama chat lain di overlay.</p>
+      <div class="row">
+        <span>Status Bot Yapper</span>
+        <span id="yapper-pill" class="pill">OFF</span>
+      </div>
+      <div class="row">
+        <span>Gemini AI Context</span>
+        <span id="yapper-ai-pill" class="pill">Fallback Lokal</span>
+      </div>
+      <div class="row">
+        <span>Yapping Terkirim / Konteks Chat</span>
+        <strong id="yapper-stats">0 / 0</strong>
+      </div>
+      <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px;">
+        <div>
+          <label for="yapper-idle">Idle Delay</label>
+          <select id="yapper-idle">
+            <option value="30">30 detik (Cepat)</option>
+            <option value="60">1 menit</option>
+            <option value="120">2 menit</option>
+            <option value="180" selected>3 menit (Default)</option>
+            <option value="300">5 menit</option>
+          </select>
+        </div>
+        <div>
+          <label for="yapper-source">Sumber Topik</label>
+          <select id="yapper-source">
+            <option value="auto" selected>Auto (AI + Fallback Lokal)</option>
+            <option value="local">Bank Topik Lokal</option>
+          </select>
+        </div>
+        <div>
+          <label for="yapper-category">Kategori</label>
+          <select id="yapper-category">
+            <option value="all" selected>Semua Kategori</option>
+            <option value="santai">Ngobrol Santai</option>
+            <option value="gaming">Gaming</option>
+            <option value="tech">Tech &amp; Random</option>
+          </select>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button id="yapper-toggle-btn" class="secondary" type="button">Bot Yapper: OFF</button>
+        <button id="yapper-trigger-btn" class="cyan" type="button">Pancing Topik Sekarang</button>
+      </div>
+      <p id="yapper-note" class="muted"></p>
+    </section>
+
+    <section class="card">
+      <h2>6. Panduan OBS Browser Source &amp; Akses LAN</h2>
       <div class="row">
         <span>Mode Jaringan</span>
         <span id="lan-pill" class="pill">Localhost Only</span>
@@ -361,6 +411,7 @@
     let activeMode = "a";
     let isDraggingVolume = false;
     let volumeTimer = null;
+    let yapperEnabled = false;
     const ttsByMode = { a: true, b: false, c: false };
 
     const origin = window.location.origin;
@@ -450,6 +501,42 @@
         document.getElementById("stream-info").textContent = infoParts.join(" | ") || "Belum ada siaran aktif terdeteksi";
 
         document.getElementById("poller-error").textContent = data.poller.lastError || "";
+
+        if (data.yapper) {
+          yapperEnabled = Boolean(data.yapper.enabled);
+          const yPill = document.getElementById("yapper-pill");
+          const yBtn = document.getElementById("yapper-toggle-btn");
+          if (yapperEnabled) {
+            const countdown = data.yapper.nextYapInSeconds >= 0 ? ` (${data.yapper.nextYapInSeconds}s)` : " (Menunggu Live)";
+            yPill.textContent = `ON${countdown}`;
+            yPill.className = "pill ok";
+            yBtn.textContent = "Bot Yapper: ON";
+            yBtn.className = "mint";
+          } else {
+            yPill.textContent = "OFF";
+            yPill.className = "pill";
+            yBtn.textContent = "Bot Yapper: OFF";
+            yBtn.className = "secondary";
+          }
+
+          const aiPill = document.getElementById("yapper-ai-pill");
+          if (data.yapper.geminiConfigured) {
+            aiPill.textContent = `Siap (${data.yapper.geminiModel})`;
+            aiPill.className = "pill ok";
+          } else {
+            aiPill.textContent = "GEMINI_API_KEY Kosong (Lokal)";
+            aiPill.className = "pill warn";
+          }
+
+          document.getElementById("yapper-stats").textContent =
+            `${data.yapper.yapsSent || 0} yaps / ${data.yapper.contextCount || 0} chat`;
+          document.getElementById("yapper-idle").value = String(data.yapper.idleSeconds || 180);
+          document.getElementById("yapper-source").value = data.yapper.source || "auto";
+          document.getElementById("yapper-category").value = data.yapper.category || "all";
+          document.getElementById("yapper-note").textContent = data.yapper.lastError
+            ? `Fallback lokal dipakai (${data.yapper.lastError})`
+            : (data.yapper.lastSource ? `Sumber terakhir: ${data.yapper.lastSource}` : "");
+        }
       } catch (err) {
         console.error(err);
       }
@@ -572,6 +659,40 @@
       isDraggingVolume = false;
       clearTimeout(volumeTimer);
       sendVolumeUpdate(Number(volumeSlider.value));
+    });
+
+    async function saveYapperConfig() {
+      const payload = {
+        enabled: yapperEnabled,
+        idleSeconds: Number(document.getElementById("yapper-idle").value),
+        source: document.getElementById("yapper-source").value,
+        category: document.getElementById("yapper-category").value
+      };
+      await fetch("/api/yapper/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      refreshStatus();
+    }
+
+    document.getElementById("yapper-toggle-btn").addEventListener("click", () => {
+      yapperEnabled = !yapperEnabled;
+      saveYapperConfig();
+    });
+    document.getElementById("yapper-idle").addEventListener("change", saveYapperConfig);
+    document.getElementById("yapper-source").addEventListener("change", saveYapperConfig);
+    document.getElementById("yapper-category").addEventListener("change", saveYapperConfig);
+
+    document.getElementById("yapper-trigger-btn").addEventListener("click", async () => {
+      const btn = document.getElementById("yapper-trigger-btn");
+      btn.disabled = true;
+      try {
+        await fetch("/api/yapper/trigger", { method: "POST" });
+        refreshStatus();
+      } finally {
+        btn.disabled = false;
+      }
     });
 
     renderModeUI();
