@@ -568,12 +568,15 @@
           }
 
           const aiPill = document.getElementById("yapper-ai-pill");
+          const keyInput = document.getElementById("yapper-gemini-key");
           if (data.yapper.geminiConfigured) {
             aiPill.textContent = `Siap (${data.yapper.geminiModel})`;
             aiPill.className = "pill ok";
+            keyInput.placeholder = "Tersimpan di .env (isi untuk mengganti)";
           } else {
             aiPill.textContent = "GEMINI_API_KEY Kosong (Lokal)";
             aiPill.className = "pill warn";
+            keyInput.placeholder = "AIza... (kosongkan jika pakai mode lokal)";
           }
 
           document.getElementById("yapper-stats").textContent =

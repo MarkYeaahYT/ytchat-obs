@@ -206,6 +206,10 @@ func TestUpsertDotEnv(t *testing.T) {
 }
 
 func TestYapperAPITriggerAndConfig(t *testing.T) {
+	prevEnv := dotEnvPath
+	dotEnvPath = t.TempDir() + "/.env"
+	defer func() { dotEnvPath = prevEnv }()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 

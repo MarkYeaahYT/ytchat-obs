@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -28,6 +29,8 @@ import (
 //go:embed web
 var embeddedWeb embed.FS
 
+var dotEnvPath = ".env"
+
 // NetworkInfo describes how the server is exposed on localhost or the local LAN.
 type NetworkInfo struct {
 	Exposed bool     `json:"exposed"`
@@ -40,7 +43,7 @@ func main() {
 	lanFlag := flag.Bool("lan", false, "Expose server on local LAN (0.0.0.0) so other computers on the same network can access it")
 	flag.Parse()
 
-	loadDotEnv(".env")
+	loadDotEnv(dotEnvPath)
 
 	port := strings.TrimSpace(os.Getenv("PORT"))
 	if port == "" {
@@ -68,6 +71,7 @@ func main() {
 	authMgr := auth.NewManager(clientID, clientSecret, redirectURL, "token.json")
 	poller := youtube.NewPoller(authMgr, hub)
 	yapperMgr := yapper.New(hub, geminiAPIKey, geminiModel)
+	applyYapperEnvConfig(yapperMgr)
 
 	authMgr.SetOnAuth(poller.Wake)
 	poller.SetActivitySink(yapperMgr)
@@ -230,7 +234,7 @@ func newRouterWithYapper(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Pol
 			"mode":      getMode(),
 			"ttsVolume": getVolume(),
 			"network":   netInfo,
-			"envExists": envFileExists(".env"),
+			"envExists": envFileExists(dotEnvPath),
 		}
 		if yapperMgr != nil {
 			payload["yapper"] = yapperMgr.Status()
@@ -268,7 +272,7 @@ func newRouterWithYapper(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Pol
 			return
 		}
 
-		if err := upsertDotEnv(".env", updates, netInfo.Port); err != nil {
+		if err := upsertDotEnv(dotEnvPath, updates, netInfo.Port); err != nil {
 			http.Error(w, fmt.Sprintf("gagal menyimpan .env: %v", err), http.StatusInternalServerError)
 			return
 		}
@@ -288,7 +292,7 @@ func newRouterWithYapper(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Pol
 
 		resp := map[string]any{
 			"ok":        true,
-			"envExists": envFileExists(".env"),
+			"envExists": envFileExists(dotEnvPath),
 			"auth":      authMgr.Status(),
 		}
 		if yapperMgr != nil {
@@ -305,6 +309,17 @@ func newRouterWithYapper(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Pol
 				return
 			}
 			st := yapperMgr.UpdateConfig(cfg)
+			yapperUpdates := map[string]string{
+				"YAPPER_ENABLED":      strconv.FormatBool(st.Enabled),
+				"YAPPER_IDLE_SECONDS": strconv.Itoa(st.IdleSeconds),
+				"YAPPER_SOURCE":       st.Source,
+				"YAPPER_CATEGORY":     st.Category,
+			}
+			if err := upsertDotEnv(dotEnvPath, yapperUpdates, netInfo.Port); err == nil {
+				for k, v := range yapperUpdates {
+					_ = os.Setenv(k, v)
+				}
+			}
 			writeJSON(w, http.StatusOK, map[string]any{
 				"ok":     true,
 				"yapper": st,
@@ -479,6 +494,43 @@ func loadDotEnv(path string) {
 		if key != "" && os.Getenv(key) == "" {
 			_ = os.Setenv(key, val)
 		}
+	}
+}
+
+func applyYapperEnvConfig(y *yapper.Yapper) {
+	if y == nil {
+		return
+	}
+	st := y.Status()
+	cfg := yapper.Config{
+		Enabled:     st.Enabled,
+		IdleSeconds: st.IdleSeconds,
+		Source:      st.Source,
+		Category:    st.Category,
+	}
+	changed := false
+	if v := strings.TrimSpace(os.Getenv("YAPPER_ENABLED")); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			cfg.Enabled = b
+			changed = true
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("YAPPER_IDLE_SECONDS")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			cfg.IdleSeconds = n
+			changed = true
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("YAPPER_SOURCE")); v == "auto" || v == "local" {
+		cfg.Source = v
+		changed = true
+	}
+	if v := strings.TrimSpace(os.Getenv("YAPPER_CATEGORY")); v != "" {
+		cfg.Category = v
+		changed = true
+	}
+	if changed {
+		y.UpdateConfig(cfg)
 	}
 }
 
