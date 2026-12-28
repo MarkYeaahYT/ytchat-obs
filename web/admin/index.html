@@ -402,6 +402,13 @@
         <button id="yapper-toggle-btn" class="secondary" type="button">Bot Yapper: OFF</button>
         <button id="yapper-trigger-btn" class="cyan" type="button">Pancing Topik Sekarang</button>
       </div>
+      <div style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap;">
+        <div style="flex:1; min-width:220px;">
+          <label for="yapper-gemini-key">Gemini API Key (Simpan ke .env)</label>
+          <input id="yapper-gemini-key" type="password" placeholder="AIza... (kosongkan jika pakai mode lokal)" />
+        </div>
+        <button id="yapper-save-key-btn" class="mint" type="button">Simpan Key</button>
+      </div>
       <p id="yapper-note" class="muted"></p>
     </section>
 
@@ -734,6 +741,28 @@
       } finally {
         btn.disabled = false;
       }
+    });
+
+    document.getElementById("yapper-save-key-btn").addEventListener("click", async () => {
+      const input = document.getElementById("yapper-gemini-key");
+      const note = document.getElementById("yapper-note");
+      const key = input.value.trim();
+      if (!key) {
+        note.textContent = "Masukkan Gemini API Key terlebih dahulu.";
+        return;
+      }
+      const res = await fetch("/api/setup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ geminiApiKey: key })
+      });
+      if (!res.ok) {
+        note.textContent = await res.text();
+        return;
+      }
+      input.value = "";
+      note.textContent = "Gemini API Key tersimpan ke .env dan langsung aktif!";
+      refreshStatus();
     });
 
     document.getElementById("open-setup-btn").addEventListener("click", () => {
