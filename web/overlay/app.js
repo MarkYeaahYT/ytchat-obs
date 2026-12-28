@@ -187,13 +187,16 @@
     }
     if (ev.action === "tts_toggle") {
       modeTts[currentMode] = typeof ev.enabled === "boolean" ? ev.enabled : !modeTts[currentMode];
-      if (!isTtsEnabled() && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
+      if (!isTtsEnabled()) {
+        stopAllTts();
       }
       return;
     }
     if (ev.action === "tts_volume" && typeof ev.volume === "number") {
       ttsVolume = normalizeVolume(ev.volume);
+      if (activeAudio) {
+        activeAudio.volume = ttsVolume;
+      }
       return;
     }
     if (ev.action === "set_mode" && !pinnedMode) {
@@ -286,9 +289,7 @@
       clearTimeout(activeTimer);
       activeTimer = null;
     }
-    if ("speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopAllTts();
     if (!activeCard) {
       processQueue();
       return;
@@ -410,6 +411,25 @@
   let lastPendingText = "";
   let unlockBanner = null;
   let activeUtterance = null;
+  let activeAudio = null;
+
+  function stopAllTts() {
+    if (speakDelayTimer) {
+      clearTimeout(speakDelayTimer);
+      speakDelayTimer = null;
+    }
+    if (activeAudio) {
+      try {
+        activeAudio.pause();
+        activeAudio.src = "";
+      } catch (_) {}
+      activeAudio = null;
+    }
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    activeUtterance = null;
+  }
 
   function loadVoices() {
     if (!("speechSynthesis" in window)) return;
@@ -479,46 +499,80 @@
     if (unlockBanner) unlockTts();
   });
 
-  function speakText(text) {
-    if (!text || !("speechSynthesis" in window)) return;
-    const utter = new SpeechSynthesisUtterance(text);
-    activeUtterance = utter;
-    utter.rate = 1.0;
-    utter.volume = ttsVolume;
+  function speakWithBackendAudio(text) {
+    stopAllTts();
+    const audio = new Audio(`/api/tts?text=${encodeURIComponent(text)}`);
+    audio.volume = ttsVolume;
+    activeAudio = audio;
 
-    if (cachedVoices.length === 0) loadVoices();
-    const idVoice = cachedVoices.find((v) => v.lang.toLowerCase().startsWith("id"));
-    if (idVoice) {
-      utter.voice = idVoice;
-      utter.lang = idVoice.lang;
-    } else if (cachedVoices.length > 0) {
-      utter.voice = cachedVoices[0];
-      utter.lang = cachedVoices[0].lang;
-    }
-
-    utter.onend = () => {
-      if (activeUtterance === utter) activeUtterance = null;
+    audio.onended = () => {
+      if (activeAudio === audio) activeAudio = null;
+    };
+    audio.onerror = () => {
+      if (activeAudio === audio) activeAudio = null;
+      console.warn("Backend TTS audio failed to load");
     };
 
-    utter.onerror = (e) => {
-      console.warn("TTS error:", e.error);
-      if (activeUtterance === utter) activeUtterance = null;
-      if (e.error === "not-allowed") {
-        lastPendingText = text;
-        showTtsUnlockPrompt();
-      }
-    };
-
-    try {
-      window.speechSynthesis.resume();
-      window.speechSynthesis.speak(utter);
-    } catch (err) {
-      console.warn("TTS speak failed:", err);
+    const p = audio.play();
+    if (p && typeof p.catch === "function") {
+      p.catch((err) => {
+        console.warn("Audio TTS playback blocked:", err);
+        if (err && err.name === "NotAllowedError") {
+          lastPendingText = text;
+          showTtsUnlockPrompt();
+        }
+      });
     }
   }
 
+  function speakText(text) {
+    if (!text) return;
+    if ("speechSynthesis" in window) {
+      if (cachedVoices.length === 0) loadVoices();
+      if (cachedVoices.length > 0) {
+        const utter = new SpeechSynthesisUtterance(text);
+        activeUtterance = utter;
+        utter.rate = 1.0;
+        utter.volume = ttsVolume;
+
+        const idVoice = cachedVoices.find((v) => v.lang.toLowerCase().startsWith("id"));
+        if (idVoice) {
+          utter.voice = idVoice;
+          utter.lang = idVoice.lang;
+        } else {
+          utter.voice = cachedVoices[0];
+          utter.lang = cachedVoices[0].lang;
+        }
+
+        utter.onend = () => {
+          if (activeUtterance === utter) activeUtterance = null;
+        };
+
+        utter.onerror = (e) => {
+          console.warn("TTS error:", e.error);
+          if (activeUtterance === utter) activeUtterance = null;
+          if (e.error === "not-allowed") {
+            lastPendingText = text;
+            showTtsUnlockPrompt();
+          } else {
+            speakWithBackendAudio(text);
+          }
+        };
+
+        try {
+          window.speechSynthesis.resume();
+          window.speechSynthesis.speak(utter);
+          return;
+        } catch (err) {
+          console.warn("TTS speak failed, falling back to backend audio:", err);
+        }
+      }
+    }
+    speakWithBackendAudio(text);
+  }
+
   function speakAlert(item) {
-    if (!isTtsEnabled() || ttsVolume <= 0 || !("speechSynthesis" in window)) return;
+    if (!isTtsEnabled() || ttsVolume <= 0) return;
 
     const cleanAuthor = (item.author || "Penonton").replace(/_/g, " ");
     const parts = [];
@@ -539,7 +593,7 @@
       speakDelayTimer = null;
     }
 
-    if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+    if ("speechSynthesis" in window && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
       window.speechSynthesis.cancel();
       speakDelayTimer = setTimeout(() => speakText(text), 60);
     } else {

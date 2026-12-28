@@ -698,30 +698,34 @@
     });
 
     document.getElementById("tts-test-local-btn").addEventListener("click", () => {
-      if (!("speechSynthesis" in window)) {
-        alert("Browser ini tidak mendukung Web Speech API (speechSynthesis).");
-        return;
+      const vol = Number(document.getElementById("tts-volume").value) / 100;
+      const sampleText = "Tes suara Bang Yapper berhasil.";
+      if ("speechSynthesis" in window) {
+        const voices = window.speechSynthesis.getVoices();
+        if (voices && voices.length > 0) {
+          const u = new SpeechSynthesisUtterance(sampleText);
+          const idV = voices.find((v) => v.lang.toLowerCase().startsWith("id"));
+          if (idV) {
+            u.voice = idV;
+            u.lang = idV.lang;
+          } else {
+            u.voice = voices[0];
+            u.lang = voices[0].lang;
+          }
+          u.volume = vol;
+          window.speechSynthesis.cancel();
+          setTimeout(() => {
+            window.speechSynthesis.resume();
+            window.speechSynthesis.speak(u);
+          }, 50);
+          return;
+        }
       }
-      const voices = window.speechSynthesis.getVoices();
-      if (!voices || voices.length === 0) {
-        alert("Tidak ada voice TTS yang terdeteksi di browser/OBS ini.");
-        return;
-      }
-      const u = new SpeechSynthesisUtterance("Tes suara Bang Yapper berhasil.");
-      const idV = voices.find((v) => v.lang.toLowerCase().startsWith("id"));
-      if (idV) {
-        u.voice = idV;
-        u.lang = idV.lang;
-      } else {
-        u.voice = voices[0];
-        u.lang = voices[0].lang;
-      }
-      u.volume = Number(document.getElementById("tts-volume").value) / 100;
-      window.speechSynthesis.cancel();
-      setTimeout(() => {
-        window.speechSynthesis.resume();
-        window.speechSynthesis.speak(u);
-      }, 50);
+      const audio = new Audio(`/api/tts?text=${encodeURIComponent(sampleText)}`);
+      audio.volume = vol;
+      audio.play().catch((err) => {
+        alert("Gagal memutar audio TTS: " + err.message);
+      });
     });
 
     const volumeSlider = document.getElementById("tts-volume");
