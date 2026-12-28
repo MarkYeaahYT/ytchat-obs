@@ -407,6 +407,8 @@
   /* === Shared Helpers === */
   let cachedVoices = [];
   let speakDelayTimer = null;
+  let lastPendingText = "";
+  let unlockBanner = null;
 
   function loadVoices() {
     if (!("speechSynthesis" in window)) return;
@@ -419,6 +421,89 @@
     loadVoices();
     if ("onvoiceschanged" in window.speechSynthesis) {
       window.speechSynthesis.onvoiceschanged = loadVoices;
+    }
+  }
+
+  function showTtsUnlockPrompt() {
+    if (unlockBanner) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = "Klik halaman ini untuk aktifkan suara TTS";
+    btn.style.cssText = [
+      "position:fixed",
+      "right:16px",
+      "bottom:16px",
+      "z-index:9999",
+      "padding:8px 12px",
+      "font-family:inherit",
+      "font-size:12px",
+      "font-weight:800",
+      "background:#faae2b",
+      "color:#18181b",
+      "border:3px solid #18181b",
+      "border-radius:10px",
+      "box-shadow:3px 3px 0 #18181b",
+      "cursor:pointer"
+    ].join(";");
+    btn.addEventListener("click", () => {
+      unlockTts();
+    });
+    document.body.appendChild(btn);
+    unlockBanner = btn;
+  }
+
+  function hideTtsUnlockPrompt() {
+    if (unlockBanner && unlockBanner.parentNode) {
+      unlockBanner.parentNode.removeChild(unlockBanner);
+    }
+    unlockBanner = null;
+  }
+
+  function unlockTts() {
+    hideTtsUnlockPrompt();
+    if (!("speechSynthesis" in window)) return;
+    try {
+      window.speechSynthesis.resume();
+      if (lastPendingText) {
+        const text = lastPendingText;
+        lastPendingText = "";
+        speakText(text);
+      }
+    } catch (err) {
+      console.warn("TTS unlock failed:", err);
+    }
+  }
+
+  window.addEventListener("pointerdown", () => {
+    if (unlockBanner) unlockTts();
+  });
+
+  function speakText(text) {
+    if (!text || !("speechSynthesis" in window)) return;
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.rate = 1.02;
+    utter.volume = ttsVolume;
+
+    if (cachedVoices.length === 0) loadVoices();
+    const idVoice = cachedVoices.find((v) => v.lang.toLowerCase().startsWith("id"));
+    if (idVoice) {
+      utter.voice = idVoice;
+      utter.lang = idVoice.lang;
+    }
+
+    utter.onerror = (e) => {
+      console.warn("TTS error:", e.error);
+      if (e.error === "not-allowed") {
+        lastPendingText = text;
+        showTtsUnlockPrompt();
+      }
+    };
+
+    try {
+      window.speechSynthesis.resume();
+      window.speechSynthesis.speak(utter);
+    } catch (err) {
+      console.warn("TTS speak failed:", err);
     }
   }
 
@@ -438,30 +523,7 @@
       parts.push(item.message);
     }
 
-    const speakNow = () => {
-      const utter = new SpeechSynthesisUtterance(parts.join(" "));
-      utter.lang = "id-ID";
-      utter.rate = 1.02;
-      utter.volume = ttsVolume;
-
-      if (cachedVoices.length === 0) loadVoices();
-      const idVoice = cachedVoices.find((v) => v.lang.toLowerCase().startsWith("id"));
-      if (idVoice) {
-        utter.voice = idVoice;
-      }
-
-      utter.onerror = (e) => {
-        console.warn("TTS error:", e.error);
-      };
-
-      try {
-        window.speechSynthesis.resume();
-        window.speechSynthesis.speak(utter);
-      } catch (err) {
-        console.warn("TTS speak failed:", err);
-      }
-    };
-
+    const text = parts.join(" ");
     if (speakDelayTimer) {
       clearTimeout(speakDelayTimer);
       speakDelayTimer = null;
@@ -469,9 +531,9 @@
 
     if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
       window.speechSynthesis.cancel();
-      speakDelayTimer = setTimeout(speakNow, 60);
+      speakDelayTimer = setTimeout(() => speakText(text), 60);
     } else {
-      speakNow();
+      speakText(text);
     }
   }
 
