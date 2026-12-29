@@ -474,6 +474,26 @@ func newRouterWithYapper(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Pol
 		})
 	})
 
+	mux.HandleFunc("POST /api/chat-source", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Source string `json:"source"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid JSON payload", http.StatusBadRequest)
+			return
+		}
+		src := strings.ToLower(strings.TrimSpace(req.Source))
+		if src != "api" && src != "scraper" {
+			http.Error(w, "invalid source: must be api or scraper", http.StatusBadRequest)
+			return
+		}
+		applied := poller.SetSource(src)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"source": applied,
+		})
+	})
+
 	// Admin UI
 	adminFS := resolveWebFS("web/admin")
 	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {

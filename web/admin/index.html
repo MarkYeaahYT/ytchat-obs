@@ -345,8 +345,15 @@
 
     <div class="grid">
       <section class="card">
-        <h2>3. Manual Video ID (Fallback)</h2>
-        <p class="muted">Kosongkan untuk deteksi otomatis siaran live milik akun Anda, atau masukkan Video ID / URL YouTube publik.</p>
+        <h2>3. Sumber Data &amp; Manual Video ID</h2>
+        <div>
+          <label>Sumber Data Live Chat</label>
+          <div class="btn-row">
+            <button id="src-api-btn" class="mint" type="button">YouTube API (OAuth)</button>
+            <button id="src-scraper-btn" class="secondary" type="button">Scraper (Experimental, Tanpa Kuota)</button>
+          </div>
+        </div>
+        <p id="source-note" class="muted">Kosongkan Video ID untuk deteksi otomatis siaran live milik akun Anda, atau masukkan Video ID / URL YouTube publik.</p>
         <div>
           <label for="video-id-input">Video ID atau URL YouTube</label>
           <input id="video-id-input" type="text" placeholder="Contoh: dQw4w9WgXcQ atau https://youtube.com/watch?v=..." />
@@ -680,6 +687,15 @@
       });
     }
 
+    function renderSourceUI(source) {
+      const isScraper = source === "scraper";
+      document.getElementById("src-api-btn").className = isScraper ? "secondary" : "mint";
+      document.getElementById("src-scraper-btn").className = isScraper ? "mint" : "secondary";
+      document.getElementById("source-note").textContent = isScraper
+        ? "Mode Scraper (Experimental): mengambil chat langsung dari halaman YouTube Live Chat tanpa OAuth dan tanpa kuota API. Wajib isi Video ID / URL YouTube Live."
+        : "Kosongkan Video ID untuk deteksi otomatis siaran live milik akun Anda, atau masukkan Video ID / URL YouTube publik.";
+    }
+
     function renderModeUI() {
       document.querySelectorAll(".mode-btn").forEach((btn) => {
         btn.classList.toggle("active", btn.dataset.mode === activeMode);
@@ -717,6 +733,7 @@
           ttsBackendSupported = data.ttsBackendSupported;
         }
         currentManualVideoId = (data.poller && data.poller.manualVideoId) || "";
+        renderSourceUI((data.poller && data.poller.source) || "api");
         if (Array.isArray(data.recentVideoIds)) {
           recentVideoIds = data.recentVideoIds;
           renderRecentVideos();
@@ -836,6 +853,26 @@
 
     document.getElementById("logout-btn").addEventListener("click", async () => {
       await fetch("/auth/logout", { method: "POST" });
+      refreshStatus();
+    });
+
+    document.getElementById("src-api-btn").addEventListener("click", async () => {
+      renderSourceUI("api");
+      await fetch("/api/chat-source", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source: "api" })
+      });
+      refreshStatus();
+    });
+
+    document.getElementById("src-scraper-btn").addEventListener("click", async () => {
+      renderSourceUI("scraper");
+      await fetch("/api/chat-source", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source: "scraper" })
+      });
       refreshStatus();
     });
 
