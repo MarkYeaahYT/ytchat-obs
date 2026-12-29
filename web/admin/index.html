@@ -194,6 +194,70 @@
       accent-color: var(--ink);
       cursor: pointer;
     }
+    .recent-wrap {
+      display: grid;
+      gap: 6px;
+      padding-top: 6px;
+      border-top: 2px dashed #d4d4d8;
+    }
+    .recent-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .recent-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .recent-chip {
+      display: inline-flex;
+      align-items: center;
+      border: 2px solid var(--ink);
+      border-radius: 8px;
+      background: #f4f4f5;
+      overflow: hidden;
+    }
+    .recent-chip.active {
+      background: var(--cyan);
+    }
+    .recent-chip button {
+      border: none;
+      border-radius: 0;
+      box-shadow: none;
+      background: transparent;
+      padding: 5px 8px;
+      font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .recent-chip button:active {
+      transform: none;
+      box-shadow: none;
+    }
+    .recent-chip .recent-del {
+      border-left: 2px solid var(--ink);
+      padding: 5px 7px;
+      font-family: inherit;
+      font-weight: 900;
+    }
+    .recent-chip .recent-del:hover {
+      background: var(--coral);
+      color: #fff;
+    }
+    .link-btn {
+      border: none;
+      box-shadow: none;
+      background: transparent;
+      padding: 2px 4px;
+      font-size: 11px;
+      color: #dc2626;
+      text-decoration: underline;
+    }
+    .link-btn:active {
+      transform: none;
+      box-shadow: none;
+    }
   </style>
 </head>
 <body>
@@ -290,6 +354,13 @@
         <div class="btn-row">
           <button id="set-video-btn" class="cyan" type="button">Set Video ID</button>
           <button id="reset-video-btn" class="secondary" type="button">Reset ke Auto</button>
+        </div>
+        <div id="recent-videos-wrap" class="recent-wrap" hidden>
+          <div class="recent-header">
+            <label style="margin-bottom:0;">Recent Video ID</label>
+            <button id="clear-recent-btn" class="link-btn" type="button">Hapus Riwayat</button>
+          </div>
+          <div id="recent-videos-list" class="recent-list"></div>
         </div>
       </section>
 
@@ -446,13 +517,100 @@
   </div>
 
   <script>
+    const OVERLAY_SETTINGS_KEY = "ytchat_admin_overlay_settings_v1";
     let activeMode = "a";
+    let savedVolumePercent = 100;
+    let lastBootId = null;
+    let hasSavedOverlaySettings = false;
     let isDraggingVolume = false;
     let volumeTimer = null;
     let yapperEnabled = false;
     let manualSetupOpen = false;
     let setupDismissed = false;
+    let ttsBackendSupported = false;
+    let recentVideoIds = [];
+    let currentManualVideoId = "";
     const ttsByMode = { a: true, b: false, c: false };
+
+    function saveOverlaySettings() {
+      try {
+        const payload = {
+          mode: activeMode,
+          ttsByMode: { ...ttsByMode },
+          ttsVolume: Number(document.getElementById("tts-volume").value),
+          testType: document.getElementById("test-type").value,
+          testAmount: document.getElementById("test-amount").value,
+          testAuthor: document.getElementById("test-author").value,
+          testMsg: document.getElementById("test-msg").value
+        };
+        localStorage.setItem(OVERLAY_SETTINGS_KEY, JSON.stringify(payload));
+        hasSavedOverlaySettings = true;
+      } catch (err) {
+        console.debug("Failed to save overlay settings:", err);
+      }
+    }
+
+    function loadOverlaySettings() {
+      try {
+        const raw = localStorage.getItem(OVERLAY_SETTINGS_KEY);
+        if (!raw) return false;
+        const saved = JSON.parse(raw);
+        if (!saved || typeof saved !== "object") return false;
+
+        if (["a", "b", "c"].includes(saved.mode)) {
+          activeMode = saved.mode;
+        }
+        if (saved.ttsByMode && typeof saved.ttsByMode === "object") {
+          ["a", "b", "c"].forEach((m) => {
+            if (typeof saved.ttsByMode[m] === "boolean") {
+              ttsByMode[m] = saved.ttsByMode[m];
+            }
+          });
+        }
+        if (typeof saved.ttsVolume === "number" && !Number.isNaN(saved.ttsVolume)) {
+          savedVolumePercent = Math.min(100, Math.max(0, Math.round(saved.ttsVolume)));
+        }
+        if (["superchat", "chat", "membership", "supersticker"].includes(saved.testType)) {
+          document.getElementById("test-type").value = saved.testType;
+        }
+        if (typeof saved.testAmount === "string") {
+          document.getElementById("test-amount").value = saved.testAmount;
+        }
+        if (typeof saved.testAuthor === "string") {
+          document.getElementById("test-author").value = saved.testAuthor;
+        }
+        if (typeof saved.testMsg === "string") {
+          document.getElementById("test-msg").value = saved.testMsg;
+        }
+        return true;
+      } catch (err) {
+        console.debug("Failed to load overlay settings:", err);
+        return false;
+      }
+    }
+
+    async function syncSavedSettingsToServer() {
+      try {
+        await fetch("/api/control", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "set_mode", mode: activeMode })
+        });
+        const currentVol = Number(document.getElementById("tts-volume").value) / 100;
+        await fetch("/api/control", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "tts_volume", volume: currentVol })
+        });
+        await fetch("/api/control", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "tts_toggle", enabled: Boolean(ttsByMode[activeMode]) })
+        });
+      } catch (err) {
+        console.debug("Failed to sync saved settings to server:", err);
+      }
+    }
 
     const origin = window.location.origin;
     document.getElementById("obs-url").textContent = `${origin}/`;
@@ -463,6 +621,63 @@
       const clamped = Math.min(100, Math.max(0, Math.round(percent)));
       document.getElementById("tts-volume").value = clamped;
       document.getElementById("tts-volume-label").textContent = `${clamped}%`;
+    }
+
+    function renderRecentVideos() {
+      const wrap = document.getElementById("recent-videos-wrap");
+      const list = document.getElementById("recent-videos-list");
+      list.innerHTML = "";
+
+      if (!Array.isArray(recentVideoIds) || recentVideoIds.length === 0) {
+        wrap.hidden = true;
+        return;
+      }
+      wrap.hidden = false;
+
+      recentVideoIds.forEach((id) => {
+        const chip = document.createElement("div");
+        chip.className = "recent-chip" + (id === currentManualVideoId ? " active" : "");
+
+        const useBtn = document.createElement("button");
+        useBtn.type = "button";
+        useBtn.textContent = id;
+        useBtn.title = `Gunakan Video ID ${id}`;
+        useBtn.addEventListener("click", async () => {
+          document.getElementById("video-id-input").value = id;
+          const res = await fetch("/api/video-id", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ videoId: id })
+          });
+          if (res.ok) {
+            const payload = await res.json();
+            if (Array.isArray(payload.recentVideoIds)) {
+              recentVideoIds = payload.recentVideoIds;
+            }
+          }
+          refreshStatus();
+        });
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "recent-del";
+        delBtn.textContent = "×";
+        delBtn.title = `Hapus ${id} dari riwayat`;
+        delBtn.addEventListener("click", async () => {
+          const res = await fetch(`/api/recent-videos?id=${encodeURIComponent(id)}`, {
+            method: "DELETE"
+          });
+          if (res.ok) {
+            const payload = await res.json();
+            recentVideoIds = Array.isArray(payload.recentVideoIds) ? payload.recentVideoIds : [];
+            renderRecentVideos();
+          }
+        });
+
+        chip.appendChild(useBtn);
+        chip.appendChild(delBtn);
+        list.appendChild(chip);
+      });
     }
 
     function renderModeUI() {
@@ -480,12 +695,31 @@
         const res = await fetch("/api/status");
         const data = await res.json();
 
-        if (data.mode && ["a", "b", "c"].includes(data.mode)) {
-          activeMode = data.mode;
-          renderModeUI();
+        const serverRestarted = Boolean(data.bootId && lastBootId && data.bootId !== lastBootId);
+        if (data.bootId) {
+          lastBootId = data.bootId;
         }
-        if (!isDraggingVolume && typeof data.ttsVolume === "number") {
-          renderVolumeUI(data.ttsVolume * 100);
+        if (serverRestarted && hasSavedOverlaySettings) {
+          await syncSavedSettingsToServer();
+          return;
+        }
+
+        if (!hasSavedOverlaySettings) {
+          if (data.mode && ["a", "b", "c"].includes(data.mode)) {
+            activeMode = data.mode;
+            renderModeUI();
+          }
+          if (!isDraggingVolume && typeof data.ttsVolume === "number") {
+            renderVolumeUI(data.ttsVolume * 100);
+          }
+        }
+        if (typeof data.ttsBackendSupported === "boolean") {
+          ttsBackendSupported = data.ttsBackendSupported;
+        }
+        currentManualVideoId = (data.poller && data.poller.manualVideoId) || "";
+        if (Array.isArray(data.recentVideoIds)) {
+          recentVideoIds = data.recentVideoIds;
+          renderRecentVideos();
         }
         if (data.network) {
           const lanPill = document.getElementById("lan-pill");
@@ -607,11 +841,18 @@
 
     document.getElementById("set-video-btn").addEventListener("click", async () => {
       const videoId = document.getElementById("video-id-input").value.trim();
-      await fetch("/api/video-id", {
+      const res = await fetch("/api/video-id", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ videoId })
       });
+      if (res.ok) {
+        const payload = await res.json();
+        if (Array.isArray(payload.recentVideoIds)) {
+          recentVideoIds = payload.recentVideoIds;
+          renderRecentVideos();
+        }
+      }
       refreshStatus();
     });
 
@@ -623,6 +864,14 @@
         body: JSON.stringify({ videoId: "" })
       });
       refreshStatus();
+    });
+
+    document.getElementById("clear-recent-btn").addEventListener("click", async () => {
+      const res = await fetch("/api/recent-videos", { method: "DELETE" });
+      if (res.ok) {
+        recentVideoIds = [];
+        renderRecentVideos();
+      }
     });
 
     document.getElementById("send-test-btn").addEventListener("click", async () => {
@@ -660,12 +909,19 @@
         const nextMode = btn.dataset.mode;
         activeMode = nextMode;
         renderModeUI();
+        saveOverlaySettings();
         await fetch("/api/control", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "set_mode", mode: nextMode })
         });
       });
+    });
+
+    ["test-type", "test-amount", "test-author", "test-msg"].forEach((id) => {
+      const el = document.getElementById(id);
+      el.addEventListener("input", saveOverlaySettings);
+      el.addEventListener("change", saveOverlaySettings);
     });
 
     document.getElementById("sim-chat-btn").addEventListener("click", async () => {
@@ -690,6 +946,7 @@
       const nextTts = !ttsByMode[activeMode];
       ttsByMode[activeMode] = nextTts;
       renderModeUI();
+      saveOverlaySettings();
       await fetch("/api/control", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -721,6 +978,10 @@
           return;
         }
       }
+      if (!ttsBackendSupported) {
+        alert("Browser tidak memiliki voice Web Speech API dan fallback OS backend dinonaktifkan di OS ini.");
+        return;
+      }
       const audio = new Audio(`/api/tts?text=${encodeURIComponent(sampleText)}`);
       audio.volume = vol;
       audio.play().catch((err) => {
@@ -741,12 +1002,14 @@
     volumeSlider.addEventListener("input", () => {
       const pct = Number(volumeSlider.value);
       document.getElementById("tts-volume-label").textContent = `${pct}%`;
+      saveOverlaySettings();
       clearTimeout(volumeTimer);
       volumeTimer = setTimeout(() => sendVolumeUpdate(pct), 120);
     });
     volumeSlider.addEventListener("change", () => {
       isDraggingVolume = false;
       clearTimeout(volumeTimer);
+      saveOverlaySettings();
       sendVolumeUpdate(Number(volumeSlider.value));
     });
 
@@ -861,8 +1124,14 @@
       refreshStatus();
     });
 
+    hasSavedOverlaySettings = loadOverlaySettings();
     renderModeUI();
-    refreshStatus();
+    renderVolumeUI(savedVolumePercent);
+    if (hasSavedOverlaySettings) {
+      syncSavedSettingsToServer().then(refreshStatus);
+    } else {
+      refreshStatus();
+    }
     setInterval(refreshStatus, 3000);
   </script>
 </body>

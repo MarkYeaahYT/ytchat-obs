@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -157,6 +158,39 @@ func TestIsExposeLANEnabled(t *testing.T) {
 	t.Setenv("HOST", "0.0.0.0")
 	if !isExposeLANEnabled(false) {
 		t.Fatal("expected LAN exposure enabled when HOST=0.0.0.0")
+	}
+}
+
+func TestRecentVideoStore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "recent_videos.json")
+	store := newRecentVideoStore(path, 3)
+
+	store.add("vid-1")
+	store.add("vid-2")
+	store.add("vid-3")
+	store.add("vid-2") // deduplicate and move to front
+	store.add("vid-4") // exceed max=3 -> drops vid-1
+
+	reloaded := newRecentVideoStore(path, 3)
+	got := reloaded.list()
+	want := []string{"vid-4", "vid-2", "vid-3"}
+	if len(got) != len(want) {
+		t.Fatalf("expected %v, got %v", want, got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("expected %v, got %v", want, got)
+		}
+	}
+
+	reloaded.remove("vid-2")
+	if got := reloaded.list(); len(got) != 2 || got[0] != "vid-4" || got[1] != "vid-3" {
+		t.Fatalf("unexpected list after remove: %v", got)
+	}
+
+	reloaded.remove("")
+	if got := reloaded.list(); len(got) != 0 {
+		t.Fatalf("expected empty list after clear, got %v", got)
 	}
 }
 

@@ -73,6 +73,13 @@ Dari source (Go 1.22+):
 go run .
 ```
 
+Mode development (*hot-reload* otomatis saat file `.go` berubah menggunakan [Air](https://github.com/air-verse/air)):
+```sh
+air
+# atau dengan akses LAN:
+air -- -lan
+```
+
 Atau jalankan binary hasil compile dari folder `build/`:
 - **macOS (Apple Silicon):** `./build/yt-saweria-overlay-darwin-arm64`
 - **Windows (x64):** `yt-saweria-overlay-windows-amd64.exe`

@@ -1,0 +1,38 @@
+root = "."
+tmp_dir = "build"
+
+[build]
+  cmd = "go build -o ./build/dev-server.exe ."
+  bin = "./build/dev-server.exe"
+  args_bin = []
+  delay = 500
+  exclude_dir = ["build", "web", ".git", ".agents"]
+  exclude_file = []
+  exclude_regex = ["_test\\.go$"]
+  exclude_unchanged = false
+  follow_symlink = false
+  full_bin = ""
+  include_dir = []
+  include_ext = ["go"]
+  kill_delay = "500ms"
+  log = "build-errors.log"
+  poll = false
+  poll_interval = 0
+  rerun = false
+  rerun_delay = 500
+  send_interrupt = true
+  stop_on_error = true
+
+[color]
+  app = ""
+  build = "yellow"
+  main = "magenta"
+  runner = "green"
+  watcher = "cyan"
+
+[log]
+  main_only = false
+  time = true
+
+[misc]
+  clean_on_exit = true
