@@ -28,6 +28,7 @@ const (
 // PollerState describes the current state of the YouTube live chat poller.
 type PollerState struct {
 	StreamStatus      string `json:"streamStatus"`
+	Source            string `json:"source"`
 	Mode              string `json:"mode"`
 	ManualVideoID     string `json:"manualVideoId,omitempty"`
 	VideoID           string `json:"videoId,omitempty"`
@@ -46,18 +47,21 @@ type ActivitySink interface {
 
 // Poller periodically discovers the active YouTube live chat and broadcasts new messages.
 type Poller struct {
-	auth    *auth.Manager
-	hub     *ws.Hub
-	baseURL string
+	auth           *auth.Manager
+	hub            *ws.Hub
+	baseURL        string
+	scraperBaseURL string
 
 	mu                sync.RWMutex
 	sink              ActivitySink
+	source            string
 	manualVideoID     string
 	streamStatus      string
 	videoID           string
 	liveChatID        string
 	streamTitle       string
 	pageToken         string
+	scraper           *scraperSession
 	pollingInterval   time.Duration
 	messagesForwarded int64
 	lastError         string
@@ -73,11 +77,36 @@ func NewPoller(authMgr *auth.Manager, hub *ws.Hub) *Poller {
 		auth:            authMgr,
 		hub:             hub,
 		baseURL:         defaultBaseURL,
+		scraperBaseURL:  defaultScraperBaseURL,
+		source:          "api",
 		streamStatus:    "idle",
 		pollingInterval: defaultPollInterval,
 		seen:            make(map[string]struct{}),
 		wakeCh:          make(chan struct{}, 1),
 	}
+}
+
+// SetSource switches between "api" (YouTube Data API v3) and "scraper" (experimental Innertube scraper).
+func (p *Poller) SetSource(raw string) string {
+	src := strings.ToLower(strings.TrimSpace(raw))
+	if src != "scraper" {
+		src = "api"
+	}
+
+	p.mu.Lock()
+	p.source = src
+	p.liveChatID = ""
+	p.videoID = ""
+	p.streamTitle = ""
+	p.pageToken = ""
+	p.scraper = nil
+	p.lastError = ""
+	p.seen = make(map[string]struct{})
+	p.seenOrder = nil
+	p.mu.Unlock()
+
+	p.Wake()
+	return src
 }
 
 // SetActivitySink registers an ActivitySink to receive stream context and chat activity.
@@ -105,6 +134,7 @@ func (p *Poller) SetManualVideoID(raw string) string {
 	p.videoID = ""
 	p.streamTitle = ""
 	p.pageToken = ""
+	p.scraper = nil
 	p.lastError = ""
 	p.seen = make(map[string]struct{})
 	p.seenOrder = nil
@@ -126,6 +156,7 @@ func (p *Poller) State() PollerState {
 
 	return PollerState{
 		StreamStatus:      p.streamStatus,
+		Source:            p.source,
 		Mode:              mode,
 		ManualVideoID:     p.manualVideoID,
 		VideoID:           p.videoID,
@@ -154,6 +185,13 @@ func (p *Poller) Run(ctx context.Context) {
 }
 
 func (p *Poller) step(ctx context.Context) time.Duration {
+	p.mu.RLock()
+	source := p.source
+	p.mu.RUnlock()
+	if source == "scraper" {
+		return p.stepScraper(ctx)
+	}
+
 	client, ok := p.auth.Client(ctx)
 	if !ok {
 		p.setStatus("unauthenticated", "")

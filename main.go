@@ -195,8 +195,10 @@ func newRouterWithYapper(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Pol
 	}
 
 	var modeMu sync.RWMutex
+	bootID := fmt.Sprintf("%d", time.Now().UnixNano())
 	displayMode := "a"
 	ttsVolume := 1.0
+	recentVideos := newRecentVideoStore("recent_videos.json", 8)
 	getMode := func() string {
 		modeMu.RLock()
 		defer modeMu.RUnlock()
@@ -248,9 +250,12 @@ func newRouterWithYapper(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Pol
 			"auth":      authMgr.Status(),
 			"poller":    poller.State(),
 			"wsClients": hub.ClientCount(),
-			"mode":      getMode(),
-			"ttsVolume": getVolume(),
-			"network":   netInfo,
+			"bootId":              bootID,
+			"mode":                getMode(),
+			"ttsVolume":           getVolume(),
+			"ttsBackendSupported": tts.IsSupported(),
+			"recentVideoIds":      recentVideos.list(),
+			"network":             netInfo,
 			"envExists": envFileExists(dotEnvPath),
 		}
 		if yapperMgr != nil {
@@ -450,9 +455,42 @@ func newRouterWithYapper(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Pol
 			return
 		}
 		extracted := poller.SetManualVideoID(req.VideoID)
+		if extracted != "" {
+			recentVideos.add(extracted)
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":      true,
-			"videoId": extracted,
+			"ok":             true,
+			"videoId":        extracted,
+			"recentVideoIds": recentVideos.list(),
+		})
+	})
+
+	mux.HandleFunc("DELETE /api/recent-videos", func(w http.ResponseWriter, r *http.Request) {
+		id := strings.TrimSpace(r.URL.Query().Get("id"))
+		recentVideos.remove(id)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":             true,
+			"recentVideoIds": recentVideos.list(),
+		})
+	})
+
+	mux.HandleFunc("POST /api/chat-source", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Source string `json:"source"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid JSON payload", http.StatusBadRequest)
+			return
+		}
+		src := strings.ToLower(strings.TrimSpace(req.Source))
+		if src != "api" && src != "scraper" {
+			http.Error(w, "invalid source: must be api or scraper", http.StatusBadRequest)
+			return
+		}
+		applied := poller.SetSource(src)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"source": applied,
 		})
 	})
 
@@ -468,6 +506,96 @@ func newRouterWithYapper(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Pol
 	mux.Handle("GET /", http.FileServerFS(overlayFS))
 
 	return mux
+}
+
+type recentVideoStore struct {
+	mu    sync.Mutex
+	path  string
+	max   int
+	items []string
+}
+
+func newRecentVideoStore(path string, max int) *recentVideoStore {
+	s := &recentVideoStore{
+		path:  path,
+		max:   max,
+		items: []string{},
+	}
+	s.load()
+	return s
+}
+
+func (s *recentVideoStore) load() {
+	if s.path == "" {
+		return
+	}
+	data, err := os.ReadFile(s.path)
+	if err != nil {
+		return
+	}
+	var loaded []string
+	if err := json.Unmarshal(data, &loaded); err == nil {
+		s.items = loaded
+	}
+}
+
+func (s *recentVideoStore) save() {
+	if s.path == "" {
+		return
+	}
+	data, err := json.MarshalIndent(s.items, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(s.path, data, 0600)
+}
+
+func (s *recentVideoStore) list() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, len(s.items))
+	copy(out, s.items)
+	return out
+}
+
+func (s *recentVideoStore) add(id string) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	next := []string{id}
+	for _, existing := range s.items {
+		if existing != id {
+			next = append(next, existing)
+		}
+		if len(next) >= s.max {
+			break
+		}
+	}
+	s.items = next
+	s.save()
+}
+
+func (s *recentVideoStore) remove(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if id == "" {
+		s.items = []string{}
+		s.save()
+		return
+	}
+	next := make([]string, 0, len(s.items))
+	for _, existing := range s.items {
+		if existing != id {
+			next = append(next, existing)
+		}
+	}
+	s.items = next
+	s.save()
 }
 
 func resolveWebFS(dir string) fs.FS {

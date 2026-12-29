@@ -1,5 +1,6 @@
 .env
 token.json
+recent_videos.json
 build/
 *.exe
 *.bin

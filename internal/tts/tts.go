@@ -26,6 +26,11 @@ var (
 	cacheOrder []string
 )
 
+// IsSupported reports whether native OS TTS synthesis is enabled on this platform.
+func IsSupported() bool {
+	return runtime.GOOS == "darwin"
+}
+
 // SynthesizeWAV generates a WAV audio payload for the given text using the OS native TTS engine.
 func SynthesizeWAV(ctx context.Context, text string) ([]byte, error) {
 	clean := sanitizeText(text)
@@ -37,6 +42,10 @@ func SynthesizeWAV(ctx context.Context, text string) ([]byte, error) {
 		return cached, nil
 	}
 
+	if !IsSupported() {
+		return nil, fmt.Errorf("native tts disabled/unsupported on %s", runtime.GOOS)
+	}
+
 	tmpDir, err := os.MkdirTemp("", "ytchat-tts-*")
 	if err != nil {
 		return nil, err
@@ -45,17 +54,8 @@ func SynthesizeWAV(ctx context.Context, text string) ([]byte, error) {
 
 	outPath := filepath.Join(tmpDir, "speech.wav")
 
-	switch runtime.GOOS {
-	case "darwin":
-		if err := synthesizeMac(ctx, clean, outPath); err != nil {
-			return nil, err
-		}
-	case "windows":
-		if err := synthesizeWindows(ctx, clean, outPath); err != nil {
-			return nil, err
-		}
-	default:
-		return nil, fmt.Errorf("native tts unsupported on %s", runtime.GOOS)
+	if err := synthesizeMac(ctx, clean, outPath); err != nil {
+		return nil, err
 	}
 
 	data, err := os.ReadFile(outPath)
@@ -119,23 +119,6 @@ func detectMacIndonesianVoice(ctx context.Context) string {
 		}
 	})
 	return macVoiceName
-}
-
-func synthesizeWindows(ctx context.Context, text, outPath string) error {
-	script := `
-Add-Type -AssemblyName System.Speech
-$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$synth.Rate = 1
-$synth.SetOutputToWaveFile($env:TTS_OUT)
-$synth.Speak($env:TTS_TEXT)
-$synth.Dispose()
-`
-	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script)
-	cmd.Env = append(os.Environ(), "TTS_TEXT="+text, "TTS_OUT="+outPath)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("powershell tts failed: %w (%s)", err, strings.TrimSpace(string(out)))
-	}
-	return nil
 }
 
 func sanitizeText(s string) string {

@@ -25,3 +25,12 @@ func TestSynthesizeWAVOnMac(t *testing.T) {
 		t.Fatalf("expected valid WAV header, got %d bytes", len(data))
 	}
 }
+
+func TestSynthesizeWAVDisabledOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows only test")
+	}
+	if _, err := SynthesizeWAV(context.Background(), "Tes suara Windows"); err == nil {
+		t.Fatal("expected error on Windows when native OS fallback is disabled")
+	}
+}

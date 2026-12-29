@@ -44,6 +44,7 @@
   if (position === "center") stage.classList.add("pos-center");
 
   let currentMode = pinnedMode || "a";
+  let ttsBackendSupported = false;
   const queue = [];
   let isShowing = false;
   let activeTimer = null;
@@ -98,11 +99,13 @@
   }
 
   async function syncModeFromServer() {
-    if (pinnedMode && pinnedVolume) return;
     try {
       const res = await fetch("/api/status");
       if (!res.ok) return;
       const data = await res.json();
+      if (data && typeof data.ttsBackendSupported === "boolean") {
+        ttsBackendSupported = data.ttsBackendSupported;
+      }
       if (!pinnedMode && data && isValidMode(data.mode)) {
         applyMode(data.mode);
       }
@@ -445,6 +448,7 @@
   }
 
   function speakWithBackendAudio(text) {
+    if (!ttsBackendSupported) return;
     stopAllTts();
     const audio = new Audio(`/api/tts?text=${encodeURIComponent(text)}`);
     audio.volume = ttsVolume;
