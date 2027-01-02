@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"yt-saweria-overlay/internal/auth"
-	"yt-saweria-overlay/internal/tts"
 	"yt-saweria-overlay/internal/ws"
 	"yt-saweria-overlay/internal/yapper"
 	"yt-saweria-overlay/internal/youtube"
@@ -229,22 +228,6 @@ func newRouterWithYapper(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Pol
 	mux.HandleFunc("POST /auth/logout", authMgr.HandleLogout)
 
 	// Admin & control API endpoints
-	mux.HandleFunc("GET /api/tts", func(w http.ResponseWriter, r *http.Request) {
-		text := strings.TrimSpace(r.URL.Query().Get("text"))
-		if text == "" {
-			http.Error(w, "missing text", http.StatusBadRequest)
-			return
-		}
-		wav, err := tts.SynthesizeWAV(r.Context(), text)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "audio/wav")
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(wav)
-	})
-
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
 		payload := map[string]any{
 			"auth":      authMgr.Status(),
@@ -253,7 +236,6 @@ func newRouterWithYapper(hub *ws.Hub, authMgr *auth.Manager, poller *youtube.Pol
 			"bootId":              bootID,
 			"mode":                getMode(),
 			"ttsVolume":           getVolume(),
-			"ttsBackendSupported": tts.IsSupported(),
 			"recentVideoIds":      recentVideos.list(),
 			"network":             netInfo,
 			"envExists": envFileExists(dotEnvPath),

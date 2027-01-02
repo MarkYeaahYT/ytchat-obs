@@ -534,7 +534,6 @@
     let yapperEnabled = false;
     let manualSetupOpen = false;
     let setupDismissed = false;
-    let ttsBackendSupported = false;
     let recentVideoIds = [];
     let currentManualVideoId = "";
     const ttsByMode = { a: true, b: false, c: false };
@@ -728,9 +727,6 @@
           if (!isDraggingVolume && typeof data.ttsVolume === "number") {
             renderVolumeUI(data.ttsVolume * 100);
           }
-        }
-        if (typeof data.ttsBackendSupported === "boolean") {
-          ttsBackendSupported = data.ttsBackendSupported;
         }
         currentManualVideoId = (data.poller && data.poller.manualVideoId) || "";
         renderSourceUI((data.poller && data.poller.source) || "api");
@@ -994,36 +990,30 @@
     document.getElementById("tts-test-local-btn").addEventListener("click", () => {
       const vol = Number(document.getElementById("tts-volume").value) / 100;
       const sampleText = "Tes suara Bang Yapper berhasil.";
-      if ("speechSynthesis" in window) {
-        const voices = window.speechSynthesis.getVoices();
-        if (voices && voices.length > 0) {
-          const u = new SpeechSynthesisUtterance(sampleText);
-          const idV = voices.find((v) => v.lang.toLowerCase().startsWith("id"));
-          if (idV) {
-            u.voice = idV;
-            u.lang = idV.lang;
-          } else {
-            u.voice = voices[0];
-            u.lang = voices[0].lang;
-          }
-          u.volume = vol;
-          window.speechSynthesis.cancel();
-          setTimeout(() => {
-            window.speechSynthesis.resume();
-            window.speechSynthesis.speak(u);
-          }, 50);
-          return;
-        }
-      }
-      if (!ttsBackendSupported) {
-        alert("Browser tidak memiliki voice Web Speech API dan fallback OS backend dinonaktifkan di OS ini.");
+      if (!("speechSynthesis" in window)) {
+        alert("Browser ini tidak mendukung Web Speech API (speechSynthesis).");
         return;
       }
-      const audio = new Audio(`/api/tts?text=${encodeURIComponent(sampleText)}`);
-      audio.volume = vol;
-      audio.play().catch((err) => {
-        alert("Gagal memutar audio TTS: " + err.message);
-      });
+      const voices = window.speechSynthesis.getVoices();
+      if (!voices || voices.length === 0) {
+        alert("Tidak ada voice TTS yang terdeteksi di browser ini.");
+        return;
+      }
+      const u = new SpeechSynthesisUtterance(sampleText);
+      const idV = voices.find((v) => v.lang.toLowerCase().startsWith("id"));
+      if (idV) {
+        u.voice = idV;
+        u.lang = idV.lang;
+      } else {
+        u.voice = voices[0];
+        u.lang = voices[0].lang;
+      }
+      u.volume = vol;
+      window.speechSynthesis.cancel();
+      setTimeout(() => {
+        window.speechSynthesis.resume();
+        window.speechSynthesis.speak(u);
+      }, 50);
     });
 
     const volumeSlider = document.getElementById("tts-volume");

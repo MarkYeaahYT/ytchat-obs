@@ -44,7 +44,6 @@
   if (position === "center") stage.classList.add("pos-center");
 
   let currentMode = pinnedMode || "a";
-  let ttsBackendSupported = false;
   const queue = [];
   let isShowing = false;
   let activeTimer = null;
@@ -103,9 +102,6 @@
       const res = await fetch("/api/status");
       if (!res.ok) return;
       const data = await res.json();
-      if (data && typeof data.ttsBackendSupported === "boolean") {
-        ttsBackendSupported = data.ttsBackendSupported;
-      }
       if (!pinnedMode && data && isValidMode(data.mode)) {
         applyMode(data.mode);
       }
@@ -198,9 +194,6 @@
     }
     if (ev.action === "tts_volume" && typeof ev.volume === "number") {
       ttsVolume = normalizeVolume(ev.volume);
-      if (activeAudio) {
-        activeAudio.volume = ttsVolume;
-      }
       return;
     }
     if (ev.action === "set_mode" && !pinnedMode) {
@@ -413,19 +406,11 @@
   let cachedVoices = [];
   let speakDelayTimer = null;
   let activeUtterance = null;
-  let activeAudio = null;
 
   function stopAllTts() {
     if (speakDelayTimer) {
       clearTimeout(speakDelayTimer);
       speakDelayTimer = null;
-    }
-    if (activeAudio) {
-      try {
-        activeAudio.pause();
-        activeAudio.src = "";
-      } catch (_) {}
-      activeAudio = null;
     }
     if ("speechSynthesis" in window) {
       window.speechSynthesis.cancel();
@@ -447,70 +432,43 @@
     }
   }
 
-  function speakWithBackendAudio(text) {
-    if (!ttsBackendSupported) return;
-    stopAllTts();
-    const audio = new Audio(`/api/tts?text=${encodeURIComponent(text)}`);
-    audio.volume = ttsVolume;
-    activeAudio = audio;
-
-    audio.onended = () => {
-      if (activeAudio === audio) activeAudio = null;
-    };
-    audio.onerror = () => {
-      if (activeAudio === audio) activeAudio = null;
-      console.warn("Backend TTS audio failed to load");
-    };
-
-    const p = audio.play();
-    if (p && typeof p.catch === "function") {
-      p.catch((err) => {
-        console.warn("Audio TTS playback blocked:", err);
-      });
-    }
-  }
-
   function speakText(text) {
-    if (!text) return;
-    if ("speechSynthesis" in window) {
-      if (cachedVoices.length === 0) loadVoices();
-      if (cachedVoices.length > 0) {
-        const utter = new SpeechSynthesisUtterance(text);
-        activeUtterance = utter;
-        utter.rate = 1.0;
-        utter.volume = ttsVolume;
-
-        const idVoice = cachedVoices.find((v) => v.lang.toLowerCase().startsWith("id"));
-        if (idVoice) {
-          utter.voice = idVoice;
-          utter.lang = idVoice.lang;
-        } else {
-          utter.voice = cachedVoices[0];
-          utter.lang = cachedVoices[0].lang;
-        }
-
-        utter.onend = () => {
-          if (activeUtterance === utter) activeUtterance = null;
-        };
-
-        utter.onerror = (e) => {
-          console.warn("TTS error:", e.error);
-          if (activeUtterance === utter) activeUtterance = null;
-          if (e.error !== "not-allowed") {
-            speakWithBackendAudio(text);
-          }
-        };
-
-        try {
-          window.speechSynthesis.resume();
-          window.speechSynthesis.speak(utter);
-          return;
-        } catch (err) {
-          console.warn("TTS speak failed, falling back to backend audio:", err);
-        }
-      }
+    if (!text || !("speechSynthesis" in window)) return;
+    if (cachedVoices.length === 0) loadVoices();
+    if (cachedVoices.length === 0) {
+      console.warn("TTS: tidak ada voice Web Speech API yang tersedia di browser ini");
+      return;
     }
-    speakWithBackendAudio(text);
+
+    const utter = new SpeechSynthesisUtterance(text);
+    activeUtterance = utter;
+    utter.rate = 1.0;
+    utter.volume = ttsVolume;
+
+    const idVoice = cachedVoices.find((v) => v.lang.toLowerCase().startsWith("id"));
+    if (idVoice) {
+      utter.voice = idVoice;
+      utter.lang = idVoice.lang;
+    } else {
+      utter.voice = cachedVoices[0];
+      utter.lang = cachedVoices[0].lang;
+    }
+
+    utter.onend = () => {
+      if (activeUtterance === utter) activeUtterance = null;
+    };
+
+    utter.onerror = (e) => {
+      console.warn("TTS error:", e.error);
+      if (activeUtterance === utter) activeUtterance = null;
+    };
+
+    try {
+      window.speechSynthesis.resume();
+      window.speechSynthesis.speak(utter);
+    } catch (err) {
+      console.warn("TTS speak failed:", err);
+    }
   }
 
   function speakAlert(item) {
